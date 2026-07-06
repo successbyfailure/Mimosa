@@ -15,6 +15,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from typing import Callable, Dict, Optional, Tuple
 
+from mimosa.core.client_ip import resolve_client_ip
 from mimosa.core.offenses import OffenseStore
 from mimosa.core.rules import OffenseEvent, OffenseRule, OffenseRuleStore, RuleManager
 from mimosa.core.blocking import BlockManager
@@ -133,16 +134,12 @@ class ProxyTrapService:
                 self._respond()
 
             def _extract_ip(self) -> str:
-                forwarded = self.headers.get("X-Forwarded-For")
-                if forwarded:
-                    return forwarded.split(",")[0].strip()
-                forwarded_header = self.headers.get("Forwarded")
-                if forwarded_header:
-                    for part in forwarded_header.split(";"):
-                        segment = part.strip()
-                        if segment.lower().startswith("for="):
-                            return segment.split("=", 1)[1].strip(" \"[]")
-                return self.client_address[0]
+                return resolve_client_ip(
+                    forwarded_for=self.headers.get("X-Forwarded-For"),
+                    forwarded=self.headers.get("Forwarded"),
+                    real_ip=self.headers.get("X-Real-IP"),
+                    fallback=self.client_address[0],
+                )
 
         return Handler
 

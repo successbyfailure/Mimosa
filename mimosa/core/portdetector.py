@@ -73,7 +73,7 @@ class PortDetectorService:
         self._sockets: List[socket.socket] = []
         self._threads: List[threading.Thread] = []
         self.config = PortDetectorConfig()
-        self._poll_interval = float(os.getenv("MIMOSA_PORTDETECTOR_POLL_INTERVAL", "0.05"))
+        self._poll_interval = float(os.getenv("MIMOSA_PORTDETECTOR_POLL_INTERVAL", "0.5"))
         if stats_path is None:
             stats_path = Path(offense_store.db_path).with_name("portdetector_stats.json")
         self._stats_path = Path(stats_path)

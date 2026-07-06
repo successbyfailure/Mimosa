@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import html
 import json
 import logging
 import os
@@ -27,6 +28,7 @@ logger = logging.getLogger(__name__)
 
 from mimosa.core.api import FirewallGateway
 from mimosa.core.blocking import BlockEntry, BlockManager
+from mimosa.core.client_ip import resolve_client_ip
 from mimosa.core.database import (
     DatabaseConfigStore,
     DatabaseError,
@@ -1008,13 +1010,14 @@ def create_app(
     def _unblock_form_html(
         *, client_ip: str = "", is_blocked: bool = False, message: str = "", error: str = "", form_action: str = "/api/public/unblock"
     ) -> str:
-        message_block = f'<p class="ok">{message}</p>' if message else ""
-        error_block = f'<p class="err">{error}</p>' if error else ""
+        message_block = f'<p class="ok">{html.escape(message)}</p>' if message else ""
+        error_block = f'<p class="err">{html.escape(error)}</p>' if error else ""
         if client_ip and not message and not error:
+            safe_ip = html.escape(client_ip)
             status_text = (
-                f'<p class="blocked">Tu IP <strong>{client_ip}</strong> está actualmente <strong>bloqueada</strong>.</p>'
+                f'<p class="blocked">Tu IP <strong>{safe_ip}</strong> está actualmente <strong>bloqueada</strong>.</p>'
                 if is_blocked
-                else f'<p class="clear">Tu IP <strong>{client_ip}</strong> no está bloqueada actualmente.</p>'
+                else f'<p class="clear">Tu IP <strong>{safe_ip}</strong> no está bloqueada actualmente.</p>'
             )
         else:
             status_text = ""
@@ -1111,13 +1114,12 @@ def create_app(
 
     def _extract_real_ip(request: Request) -> str:
         """Extrae la IP real del cliente respetando cabeceras de proxy."""
-        forwarded_for = request.headers.get("X-Forwarded-For")
-        if forwarded_for:
-            return forwarded_for.split(",")[0].strip()
-        real_ip = request.headers.get("X-Real-IP")
-        if real_ip:
-            return real_ip.strip()
-        return request.client.host if request.client else "desconocido"
+        return resolve_client_ip(
+            forwarded_for=request.headers.get("X-Forwarded-For"),
+            forwarded=request.headers.get("Forwarded"),
+            real_ip=request.headers.get("X-Real-IP"),
+            fallback=request.client.host if request.client else "desconocido",
+        )
 
     @app.get("/api/public/unblock", response_class=HTMLResponse)
     def unblock_form(request: Request) -> HTMLResponse:
@@ -3322,13 +3324,12 @@ def create_app(
         unblock_app = FastAPI(title="Mimosa Unblock")
 
         def _ub_extract_ip(request: Request) -> str:
-            forwarded_for = request.headers.get("X-Forwarded-For")
-            if forwarded_for:
-                return forwarded_for.split(",")[0].strip()
-            real_ip = request.headers.get("X-Real-IP")
-            if real_ip:
-                return real_ip.strip()
-            return request.client.host if request.client else "desconocido"
+            return resolve_client_ip(
+                forwarded_for=request.headers.get("X-Forwarded-For"),
+                forwarded=request.headers.get("Forwarded"),
+                real_ip=request.headers.get("X-Real-IP"),
+                fallback=request.client.host if request.client else "desconocido",
+            )
 
         @unblock_app.get("/", response_class=HTMLResponse)
         def ub_form(request: Request) -> HTMLResponse:
