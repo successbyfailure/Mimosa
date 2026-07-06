@@ -131,6 +131,11 @@
         >
           Settings
         </a>
+        {#if $authStore.user?.role === 'admin'}
+          <a href="/users" class={$page.url.pathname.startsWith('/users') ? 'active' : ''}>
+            Usuarios
+          </a>
+        {/if}
       </nav>
       <div class="section">
         <div class="surface panel-sm">
