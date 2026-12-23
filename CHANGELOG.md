@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.13.0
+- **Seguridad**: las cabeceras de proxy (`X-Real-IP`/`X-Forwarded-For`) solo se aceptan de los proxies en `MIMOSA_TRUSTED_PROXIES` (por defecto localhost); del resto se usa la IP del socket.
+- **Seguridad**: las trampas UDP del portdetector ya no generan ofensas ni bloqueos por defecto (origen falsificable); opt-in con `udp_blocking`.
+- **Seguridad**: el API enmascara `api_key`/`api_secret` de los firewalls y el `shared_secret` de MimosaNPM; el backend conserva el valor guardado al recibir la máscara.
+- **Seguridad**: los endpoints que mutan estado (firewalls, reglas, blacklist, bloqueos, settings, whitelist…) exigen rol admin; el token de ingest se compara en tiempo constante.
+- **Fix**: `ensure_database` ya no referencia la tabla `blocks` antes de crearla en una BD nueva.
+
 ## 1.3.46
 - **pfSense**: flush selectivo de estados al bloquear IPs y soporte flush global.
 
