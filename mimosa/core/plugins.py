@@ -104,12 +104,19 @@ class ProxyTrapConfig:
 
 @dataclass
 class PortDetectorConfig:
-    """Opciones del plugin Port Detector."""
+    """Opciones del plugin Port Detector.
+
+    ``udp_blocking``: UDP no tiene handshake, así que el origen de un
+    datagrama es falsificable y bloquearlo permitiría a un atacante bloquear
+    IPs de terceros (ver ADR-0002). Por defecto los hits UDP solo registran
+    estadística y log; solo generan ofensa/bloqueo si se activa esta opción.
+    """
 
     name: str = "portdetector"
     enabled: bool = False
     default_severity: str = "medio"
     rules: List[PortDetectorRule] = field(default_factory=_default_port_rules)
+    udp_blocking: bool = False
 
 
 def _generate_secret() -> str:
@@ -280,6 +287,7 @@ class PluginConfigStore:
             enabled=bool(config.get("enabled", False)),
             default_severity=config.get("default_severity", "medio"),
             rules=loaded_rules or _default_port_rules(),
+            udp_blocking=bool(config.get("udp_blocking", False)),
         )
 
     def update_port_detector(self, payload: PortDetectorConfig) -> PortDetectorConfig:

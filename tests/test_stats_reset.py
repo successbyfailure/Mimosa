@@ -3,6 +3,7 @@ from pathlib import Path
 from mimosa.core.blocking import BlockManager
 from mimosa.core.offenses import OffenseStore
 from mimosa.web.app import create_app
+from tests.helpers import FakeAdminRequest
 
 
 def _get_endpoint(app, path: str, method: str = "GET"):
@@ -33,7 +34,7 @@ def test_stats_reset_clears_data(tmp_path: Path) -> None:
     assert before["offenses"]["total"] == 1
     assert before["blocks"]["total"] == 1
 
-    reset = reset_endpoint()
+    reset = reset_endpoint(FakeAdminRequest())
     assert reset["offenses"]["total"] == 0
 
     after = stats_endpoint()

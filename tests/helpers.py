@@ -58,3 +58,18 @@ class MemoryFirewall(FirewallGateway):
 
     def flush_states(self) -> None:
         raise NotImplementedError("Flush no disponible en MemoryFirewall")
+
+
+class FakeAdminRequest:
+    """Request mínima con sesión de admin para invocar endpoints directamente.
+
+    Los endpoints mutadores exigen `_require_admin(request)`, que solo mira
+    `request.scope["session"]["user"]`.
+    """
+
+    def __init__(self, role: str = "admin", username: str = "admin") -> None:
+        self.scope = {"session": {"user": {"username": username, "role": role}}}
+
+    @property
+    def session(self) -> Dict[str, object]:
+        return self.scope["session"]

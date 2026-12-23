@@ -182,6 +182,8 @@ class PortDetectorInput(BaseModel):
     enabled: bool = False
     default_severity: str = "medio"
     rules: List[PortDetectorRuleInput] = Field(default_factory=list)
+    # UDP es falsificable: por defecto los hits UDP no generan ofensa/bloqueo.
+    udp_blocking: bool = False
 
 
 class MimosaNpmRuleInput(BaseModel):
@@ -961,6 +963,10 @@ def create_app(
         proxytrap_config = plugin_store.get_proxytrap()
         portdetector_config = plugin_store.get_port_detector()
         mimosanpm_config = plugin_store.get_mimosanpm()
+        mimosanpm_payload = asdict(mimosanpm_config)
+        mimosanpm_payload["shared_secret"] = _mask_secret(
+            mimosanpm_config.shared_secret
+        )
         return [
             {
                 "name": "proxytrap",
@@ -975,7 +981,7 @@ def create_app(
             {
                 "name": "mimosanpm",
                 "enabled": mimosanpm_config.enabled,
-                "config": asdict(mimosanpm_config),
+                "config": mimosanpm_payload,
             },
         ]
 
@@ -1113,12 +1119,16 @@ def create_app(
 </html>"""
 
     def _extract_real_ip(request: Request) -> str:
-        """Extrae la IP real del cliente respetando cabeceras de proxy."""
+        """Extrae la IP real del cliente respetando cabeceras de proxy.
+
+        Las cabeceras solo se usan si el peer del socket es un proxy de
+        confianza (MIMOSA_TRUSTED_PROXIES); si no, manda la IP del socket.
+        """
         return resolve_client_ip(
             forwarded_for=request.headers.get("X-Forwarded-For"),
             forwarded=request.headers.get("Forwarded"),
             real_ip=request.headers.get("X-Real-IP"),
-            fallback=request.client.host if request.client else "desconocido",
+            peer_ip=request.client.host if request.client else None,
         )
 
     @app.get("/api/public/unblock", response_class=HTMLResponse)
@@ -1731,7 +1741,8 @@ def create_app(
             _handle_database_error(exc)
 
     @app.post("/api/stats/reset")
-    def reset_stats() -> Dict[str, Dict[str, object]]:
+    def reset_stats(request: Request) -> Dict[str, Dict[str, object]]:
+        _require_admin(request)
         offense_store.reset()
         block_manager.reset()
         proxytrap_service.reset_stats()
@@ -1796,7 +1807,8 @@ def create_app(
         return {"ports_aliases": alias_names, "port_entries": port_entries}
 
     @app.post("/api/plugins/portdetector/aliases/sync")
-    def sync_portdetector_aliases() -> Dict[str, object]:
+    def sync_portdetector_aliases(request: Request) -> Dict[str, object]:
+        _require_admin(request)
         gateway = _primary_gateway_or_error()
         config = plugin_store.get_port_detector()
         desired_ports = collect_ports_by_protocol(config.rules or [])
@@ -1821,7 +1833,10 @@ def create_app(
         }
 
     @app.put("/api/plugins/proxytrap")
-    def update_proxytrap_settings(payload: ProxyTrapInput) -> Dict[str, object]:
+    def update_proxytrap_settings(
+        request: Request, payload: ProxyTrapInput
+    ) -> Dict[str, object]:
+        _require_admin(request)
         config = ProxyTrapConfig(
             enabled=payload.enabled,
             port=payload.port,
@@ -1843,12 +1858,16 @@ def create_app(
         return config.__dict__
 
     @app.put("/api/plugins/portdetector")
-    def update_port_detector_settings(payload: PortDetectorInput) -> Dict[str, object]:
+    def update_port_detector_settings(
+        request: Request, payload: PortDetectorInput
+    ) -> Dict[str, object]:
+        _require_admin(request)
         rules = [PortDetectorRule(**rule.model_dump()) for rule in payload.rules]
         config = PortDetectorConfig(
             enabled=payload.enabled,
             default_severity=payload.default_severity,
             rules=rules,
+            udp_blocking=payload.udp_blocking,
         )
         try:
             portdetector_service.apply_config(config)
@@ -1863,13 +1882,20 @@ def create_app(
         return asdict(config)
 
     @app.put("/api/plugins/mimosanpm")
-    def update_mimosanpm_settings(payload: MimosaNpmConfigInput) -> Dict[str, object]:
+    def update_mimosanpm_settings(
+        request: Request, payload: MimosaNpmConfigInput
+    ) -> Dict[str, object]:
+        _require_admin(request)
         current = plugin_store.get_mimosanpm()
         shared_secret = current.shared_secret
-        if payload.shared_secret:
-            shared_secret = payload.shared_secret
+        provided = payload.shared_secret.strip() if payload.shared_secret else None
+        # La UI reenvía la máscara cuando el usuario no cambia el secreto.
+        if provided and provided != _mask_secret(current.shared_secret):
+            shared_secret = provided
+        rotated = False
         if payload.rotate_secret or not shared_secret:
             shared_secret = plugin_store.generate_secret()
+            rotated = True
 
         config = MimosaNpmConfig(
             enabled=payload.enabled,
@@ -1886,7 +1912,12 @@ def create_app(
         )
         mimosanpm_service.apply_config(config)
         plugin_store.update_mimosanpm(config)
-        return asdict(config)
+        result = asdict(config)
+        if not rotated:
+            # Solo se enseña el secreto completo recién rotado/generado, para
+            # poder copiarlo al agente; después siempre viaja enmascarado.
+            result["shared_secret"] = _mask_secret(config.shared_secret)
+        return result
 
     @app.get("/api/plugins/mimosanpm/events")
     def list_mimosanpm_events(limit: int = 200) -> List[Dict[str, object]]:
@@ -2120,7 +2151,12 @@ def create_app(
             if auth_header and auth_header.lower().startswith("bearer "):
                 token = auth_header[7:]
         token = token.strip() if token else None
-        if not token or token != config.shared_secret:
+        shared_secret = config.shared_secret or ""
+        if (
+            not token
+            or not shared_secret
+            or not secrets.compare_digest(token, shared_secret)
+        ):
             raise HTTPException(status_code=401, detail="Token inválido para MimosaNPM")
         if not payload.alerts:
             raise HTTPException(status_code=400, detail="No se enviaron alertas")
@@ -2147,7 +2183,10 @@ def create_app(
         return block_manager.settings()
 
     @app.put("/api/settings/blocking")
-    def update_blocking_settings(payload: BlockingSettingsInput) -> Dict[str, int]:
+    def update_blocking_settings(
+        request: Request, payload: BlockingSettingsInput
+    ) -> Dict[str, int]:
+        _require_admin(request)
         block_manager.update_settings(
             default_duration_minutes=payload.default_duration_minutes,
             sync_interval_seconds=payload.sync_interval_seconds,
@@ -2163,7 +2202,10 @@ def create_app(
         return location
 
     @app.put("/api/settings/location")
-    def update_settings_location(payload: MimosaLocationInput) -> Dict[str, float]:
+    def update_settings_location(
+        request: Request, payload: MimosaLocationInput
+    ) -> Dict[str, float]:
+        _require_admin(request)
         if not (-90 <= payload.lat <= 90) or not (-180 <= payload.lon <= 180):
             raise HTTPException(status_code=400, detail="Coordenadas fuera de rango")
         return _set_mimosa_location(payload.lat, payload.lon)
@@ -2704,7 +2746,8 @@ def create_app(
             "window": window_label,
         }
     @app.post("/api/offenses", status_code=201)
-    def create_offense(payload: OffenseInput) -> Dict[str, object]:
+    def create_offense(request: Request, payload: OffenseInput) -> Dict[str, object]:
+        _require_admin(request)
         payload_data = payload.model_dump()
         context = payload_data.pop("context") or {}
         if payload.plugin and not context.get("plugin"):
@@ -2733,13 +2776,17 @@ def create_app(
         return [_serialize_rule(rule) for rule in rule_store.list()]
 
     @app.post("/api/rules", status_code=201)
-    def create_rule(payload: RuleInput) -> Dict[str, object]:
+    def create_rule(request: Request, payload: RuleInput) -> Dict[str, object]:
+        _require_admin(request)
         rule = OffenseRule(**payload.model_dump())
         saved = rule_store.add(rule)
         return _serialize_rule(saved)
 
     @app.put("/api/rules/{rule_id}")
-    def update_rule(rule_id: int, payload: RuleInput) -> Dict[str, object]:
+    def update_rule(
+        request: Request, rule_id: int, payload: RuleInput
+    ) -> Dict[str, object]:
+        _require_admin(request)
         rule = OffenseRule(**payload.model_dump())
         saved = rule_store.update(rule_id, rule)
         if not saved:
@@ -2747,13 +2794,15 @@ def create_app(
         return _serialize_rule(saved)
 
     @app.delete("/api/rules/{rule_id}", status_code=204, response_class=Response)
-    def delete_rule(rule_id: int) -> Response:
+    def delete_rule(request: Request, rule_id: int) -> Response:
+        _require_admin(request)
         rule_store.delete(rule_id)
         return Response(status_code=204)
 
     @app.post("/api/rules/{rule_id}/toggle")
-    def toggle_rule(rule_id: int) -> Dict[str, object]:
+    def toggle_rule(request: Request, rule_id: int) -> Dict[str, object]:
         """Activa o desactiva una regla de bloqueo."""
+        _require_admin(request)
         new_state = rule_store.toggle(rule_id)
         if new_state is False:
             # Verificar si la regla existe
@@ -2763,7 +2812,10 @@ def create_app(
         return {"id": rule_id, "enabled": new_state}
 
     @app.post("/api/rules/reorder")
-    def reorder_rules(payload: RuleReorderInput) -> List[Dict[str, object]]:
+    def reorder_rules(
+        request: Request, payload: RuleReorderInput
+    ) -> List[Dict[str, object]]:
+        _require_admin(request)
         if not payload.rule_ids:
             raise HTTPException(status_code=400, detail="Debes indicar el orden de reglas")
         try:
@@ -2773,7 +2825,8 @@ def create_app(
         return [_serialize_rule(rule) for rule in ordered]
 
     @app.post("/api/rules/defaults")
-    def create_default_ruleset() -> Dict[str, object]:
+    def create_default_ruleset(request: Request) -> Dict[str, object]:
+        _require_admin(request)
         templates = [
             OffenseRule(
                 name="Alto",
@@ -2875,7 +2928,8 @@ def create_app(
         }
 
     @app.post("/api/ips/{ip}/refresh")
-    def refresh_ip(ip: str) -> Dict[str, object]:
+    def refresh_ip(request: Request, ip: str) -> Dict[str, object]:
+        _require_admin(request)
         profile = offense_store.refresh_ip_profile(ip)
         if not profile:
             raise HTTPException(status_code=404, detail="IP no encontrada")
@@ -2903,8 +2957,9 @@ def create_app(
         return offense_store.get_reaction_time_stats(window=window)
 
     @app.post("/api/admin/refresh-cloud-ranges")
-    def refresh_cloud_ranges() -> Dict[str, object]:
+    def refresh_cloud_ranges(request: Request) -> Dict[str, object]:
         """Actualiza las listas de rangos de cloud providers."""
+        _require_admin(request)
         counts = offense_store.refresh_cloud_ranges()
         return {"status": "updated", "counts": counts}
 
@@ -2927,7 +2982,8 @@ def create_app(
         ]
 
     @app.post("/api/whitelist", status_code=201)
-    def add_whitelist(payload: WhitelistInput) -> Dict[str, object]:
+    def add_whitelist(request: Request, payload: WhitelistInput) -> Dict[str, object]:
+        _require_admin(request)
         entry = offense_store.add_whitelist(payload.cidr, payload.note)
         try:
             _sync_whitelist_entry(entry.cidr)
@@ -2942,7 +2998,8 @@ def create_app(
         }
 
     @app.delete("/api/whitelist/{entry_id}", status_code=204, response_class=Response)
-    def delete_whitelist(entry_id: int) -> Response:
+    def delete_whitelist(request: Request, entry_id: int) -> Response:
+        _require_admin(request)
         entry = next(
             (item for item in offense_store.list_whitelist() if item.id == entry_id),
             None,
@@ -2969,29 +3026,55 @@ def create_app(
             entry.update(_parse_reason_fields(entry.get("reason")))
         return history
 
+    def _serialize_firewall(config: FirewallConfig) -> Dict[str, object]:
+        """Serializa la config de un firewall sin exponer los secretos."""
+
+        payload = asdict(config)
+        payload["api_key"] = _mask_secret(config.api_key)
+        payload["api_secret"] = _mask_secret(config.api_secret)
+        return payload
+
+    def _resolve_masked_credentials(
+        data: Dict[str, object], current: FirewallConfig
+    ) -> Dict[str, object]:
+        """Si la UI reenvía la máscara, conserva el secreto almacenado."""
+
+        for field in ("api_key", "api_secret"):
+            stored = getattr(current, field)
+            if data.get(field) and stored and data[field] == _mask_secret(stored):
+                data[field] = stored
+        return data
+
     @app.get("/api/firewalls")
-    def list_firewalls() -> List[FirewallConfig]:
-        return config_store.list()
+    def list_firewalls() -> List[Dict[str, object]]:
+        return [_serialize_firewall(config) for config in config_store.list()]
 
     @app.post("/api/firewalls", status_code=201)
-    def create_firewall(payload: FirewallInput) -> FirewallConfig:
+    def create_firewall(request: Request, payload: FirewallInput) -> Dict[str, object]:
+        _require_admin(request)
         config = FirewallConfig.new(**payload.model_dump())
-        return config_store.add(config)
+        return _serialize_firewall(config_store.add(config))
 
     @app.put("/api/firewalls/{config_id}")
-    def update_firewall(config_id: str, payload: FirewallInput) -> FirewallConfig:
-        if not config_store.get(config_id):
+    def update_firewall(
+        request: Request, config_id: str, payload: FirewallInput
+    ) -> Dict[str, object]:
+        _require_admin(request)
+        current = config_store.get(config_id)
+        if not current:
             raise HTTPException(status_code=404, detail="Firewall no encontrado")
+        data = _resolve_masked_credentials(payload.model_dump(), current)
         updated = FirewallConfig(
             id=config_id,
-            **payload.model_dump(),
+            **data,
         )
         config_store.update(config_id, updated)
         gateway_cache.pop(config_id, None)
-        return updated
+        return _serialize_firewall(updated)
 
     @app.delete("/api/firewalls/{config_id}", status_code=204, response_class=Response)
-    def delete_firewall(config_id: str) -> Response:
+    def delete_firewall(request: Request, config_id: str) -> Response:
+        _require_admin(request)
         if not config_store.get(config_id):
             raise HTTPException(status_code=404, detail="Firewall no encontrado")
         config_store.delete(config_id)
@@ -3006,8 +3089,24 @@ def create_app(
         return statuses
 
     @app.post("/api/firewalls/test")
-    def test_firewall(payload: FirewallInput) -> Dict[str, str | bool]:
-        temporary_config = FirewallConfig.new(**payload.model_dump())
+    def test_firewall(request: Request, payload: FirewallInput) -> Dict[str, str | bool]:
+        _require_admin(request)
+        data = payload.model_dump()
+        # La UI de firewalls solo conoce los secretos enmascarados: si llegan
+        # máscaras de un firewall guardado, se prueba con sus valores reales.
+        for config in config_store.list():
+            if (
+                data.get("api_key")
+                and config.api_key
+                and data["api_key"] == _mask_secret(config.api_key)
+                and data.get("api_secret")
+                and config.api_secret
+                and data["api_secret"] == _mask_secret(config.api_secret)
+            ):
+                data["api_key"] = config.api_key
+                data["api_secret"] = config.api_secret
+                break
+        temporary_config = FirewallConfig.new(**data)
         return check_firewall_status(temporary_config)
 
     @app.get("/api/firewalls/{config_id}/block_rule_stats")
@@ -3021,7 +3120,8 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc))
 
     @app.post("/api/firewalls/{config_id}/flush_states")
-    def firewall_flush_states(config_id: str) -> Dict[str, str]:
+    def firewall_flush_states(request: Request, config_id: str) -> Dict[str, str]:
+        _require_admin(request)
         _, gateway = _get_firewall(config_id)
         try:
             gateway.flush_states()
@@ -3064,8 +3164,11 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc))
 
     @app.post("/api/firewalls/{config_id}/rules/{rule_uuid}/toggle")
-    def toggle_firewall_rule(config_id: str, rule_uuid: str, enabled: bool = True) -> Dict[str, object]:
+    def toggle_firewall_rule(
+        request: Request, config_id: str, rule_uuid: str, enabled: bool = True
+    ) -> Dict[str, object]:
         """Habilita o deshabilita una regla de firewall."""
+        _require_admin(request)
         _, gateway = _get_firewall(config_id)
         try:
             success = gateway.toggle_firewall_rule(rule_uuid, enabled)
@@ -3086,8 +3189,11 @@ def create_app(
             raise HTTPException(status_code=502, detail=str(exc))
 
     @app.delete("/api/firewalls/{config_id}/rules/{rule_uuid}")
-    def delete_firewall_rule(config_id: str, rule_uuid: str) -> Dict[str, object]:
+    def delete_firewall_rule(
+        request: Request, config_id: str, rule_uuid: str
+    ) -> Dict[str, object]:
         """Elimina una regla de firewall."""
+        _require_admin(request)
         _, gateway = _get_firewall(config_id)
         try:
             success = gateway.delete_firewall_rule(rule_uuid)
@@ -3174,7 +3280,10 @@ def create_app(
         return {"alias": BLACKLIST_ALIAS_NAME, "items": items}
 
     @app.post("/api/firewalls/{config_id}/blacklist", status_code=201)
-    def add_firewall_blacklist(config_id: str, payload: BlacklistInput) -> Dict[str, object]:
+    def add_firewall_blacklist(
+        request: Request, config_id: str, payload: BlacklistInput
+    ) -> Dict[str, object]:
+        _require_admin(request)
         _, gateway = _get_firewall(config_id)
         try:
             gateway.ensure_ready()
@@ -3190,7 +3299,8 @@ def create_app(
         status_code=204,
         response_class=Response,
     )
-    def delete_firewall_blacklist(config_id: str, ip: str) -> Response:
+    def delete_firewall_blacklist(request: Request, config_id: str, ip: str) -> Response:
+        _require_admin(request)
         _, gateway = _get_firewall(config_id)
         try:
             gateway.ensure_ready()
@@ -3202,7 +3312,10 @@ def create_app(
         return Response(status_code=204)
 
     @app.post("/api/firewalls/{config_id}/blocks", status_code=201)
-    def add_firewall_block(config_id: str, payload: BlockInput) -> Dict[str, object]:
+    def add_firewall_block(
+        request: Request, config_id: str, payload: BlockInput
+    ) -> Dict[str, object]:
+        _require_admin(request)
         config, gateway = _get_firewall(config_id)
         entry = block_manager.add(
             payload.ip,
@@ -3240,7 +3353,8 @@ def create_app(
         status_code=204,
         response_class=Response,
     )
-    def delete_firewall_block(config_id: str, ip: str) -> Response:
+    def delete_firewall_block(request: Request, config_id: str, ip: str) -> Response:
+        _require_admin(request)
         _, gateway = _get_firewall(config_id)
         try:
             gateway.ensure_ready()
@@ -3251,7 +3365,8 @@ def create_app(
         return Response(status_code=204)
 
     @app.post("/api/firewalls/{config_id}/setup")
-    def setup_firewall(config_id: str) -> Dict[str, str]:
+    def setup_firewall(request: Request, config_id: str) -> Dict[str, str]:
+        _require_admin(request)
         config, gateway = _get_firewall(config_id)
         try:
             gateway.ensure_ready()
@@ -3328,7 +3443,7 @@ def create_app(
                 forwarded_for=request.headers.get("X-Forwarded-For"),
                 forwarded=request.headers.get("Forwarded"),
                 real_ip=request.headers.get("X-Real-IP"),
-                fallback=request.client.host if request.client else "desconocido",
+                peer_ip=request.client.host if request.client else None,
             )
 
         @unblock_app.get("/", response_class=HTMLResponse)

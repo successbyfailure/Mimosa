@@ -54,6 +54,9 @@ def test_portdetector_records_tcp_offense() -> None:
 
 
 def test_portdetector_records_udp_offense() -> None:
+    # El bloqueo por UDP es opcional (udp_blocking); aquí se prueba el camino
+    # con la opción activada. El comportamiento por defecto (sin ofensa) se
+    # prueba en test_udp_hit_por_defecto_no_genera_ofensa.
     with TemporaryDirectory() as tmp:
         offense_store = OffenseStore(db_path=f"{tmp}/mimosa.db")
         block_manager = BlockManager(db_path=offense_store.db_path)
@@ -70,6 +73,7 @@ def test_portdetector_records_udp_offense() -> None:
             enabled=True,
             default_severity="medio",
             rules=[PortDetectorRule(protocol="udp", port=port, severity="bajo")],
+            udp_blocking=True,
         )
         try:
             service.apply_config(config)
@@ -83,6 +87,75 @@ def test_portdetector_records_udp_offense() -> None:
         offenses = offense_store.list_recent(5)
         assert any(off.description == f"portdetector UDP:{port}" for off in offenses)
         service.stop()
+
+
+def _build_service(tmp: str) -> tuple[OffenseStore, BlockManager, PortDetectorService]:
+    offense_store = OffenseStore(db_path=f"{tmp}/mimosa.db")
+    block_manager = BlockManager(db_path=offense_store.db_path)
+    rule_store = OffenseRuleStore(db_path=offense_store.db_path)
+    service = PortDetectorService(
+        offense_store,
+        block_manager,
+        rule_store,
+        gateway_factory=lambda: MemoryFirewall(),
+    )
+    return offense_store, block_manager, service
+
+
+def test_udp_hit_por_defecto_no_genera_ofensa() -> None:
+    """Hallazgo 2 (dic-2026): un datagrama UDP con origen falsificado no debe
+    poder provocar bloqueos. Por defecto los hits UDP solo cuentan estadística."""
+    with TemporaryDirectory() as tmp:
+        offense_store, block_manager, service = _build_service(tmp)
+        service.config = PortDetectorConfig(
+            enabled=True,
+            rules=[PortDetectorRule(protocol="udp", port=53, severity="alto")],
+        )
+
+        service._register_hit("203.0.113.5", 53, "udp", "alto")
+
+        assert offense_store.list_recent(5) == []
+        assert block_manager.list() == []
+        assert service._port_hits.get("udp:53") == 1
+
+
+def test_udp_hit_con_udp_blocking_genera_ofensa() -> None:
+    with TemporaryDirectory() as tmp:
+        offense_store, _, service = _build_service(tmp)
+        service.config = PortDetectorConfig(
+            enabled=True,
+            rules=[PortDetectorRule(protocol="udp", port=53, severity="alto")],
+            udp_blocking=True,
+        )
+
+        service._register_hit("203.0.113.5", 53, "udp", "alto")
+
+        offenses = offense_store.list_recent(5)
+        assert any(off.description == "portdetector UDP:53" for off in offenses)
+        assert service._port_hits.get("udp:53") == 1
+
+
+def test_tcp_hit_sigue_generando_ofensa_sin_udp_blocking() -> None:
+    with TemporaryDirectory() as tmp:
+        offense_store, _, service = _build_service(tmp)
+        service.config = PortDetectorConfig(
+            enabled=True,
+            rules=[PortDetectorRule(protocol="tcp", port=2222, severity="alto")],
+        )
+
+        service._register_hit("203.0.113.5", 2222, "tcp", "alto")
+
+        offenses = offense_store.list_recent(5)
+        assert any(off.description == "portdetector TCP:2222" for off in offenses)
+
+
+def test_apply_config_conserva_udp_blocking() -> None:
+    with TemporaryDirectory() as tmp:
+        _, _, service = _build_service(tmp)
+        service.apply_config(
+            PortDetectorConfig(enabled=False, rules=[], udp_blocking=True)
+        )
+        assert service.config.udp_blocking is True
 
 
 class _FailingFirewall(MemoryFirewall):

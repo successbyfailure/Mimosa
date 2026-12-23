@@ -86,6 +86,7 @@ class PortDetectorService:
             enabled=config.enabled,
             default_severity=config.default_severity,
             rules=list(config.rules or []),
+            udp_blocking=config.udp_blocking,
         )
         self.config = sanitized
         if config.enabled:
@@ -185,6 +186,15 @@ class PortDetectorService:
     def _register_hit(self, source_ip: str, port: int, protocol: str, severity: str) -> None:
         description = f"portdetector {protocol.upper()}:{port}"
         self._increment_stat(protocol, port)
+        if protocol == "udp" and not self.config.udp_blocking:
+            # El origen de un datagrama UDP es falsificable (sin handshake):
+            # sin udp_blocking solo se cuenta estadística y log (ADR-0002).
+            logger.info(
+                "portdetector UDP:%s hit de %s (sin ofensa: udp_blocking desactivado)",
+                port,
+                source_ip,
+            )
+            return
         event_id = f"{protocol}:{port}"
         self.offense_store.record(
             source_ip=source_ip,

@@ -138,6 +138,7 @@ class ProxyTrapService:
                     forwarded_for=self.headers.get("X-Forwarded-For"),
                     forwarded=self.headers.get("Forwarded"),
                     real_ip=self.headers.get("X-Real-IP"),
+                    peer_ip=self.client_address[0],
                     fallback=self.client_address[0],
                 )
 

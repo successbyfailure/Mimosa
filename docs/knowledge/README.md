@@ -28,4 +28,5 @@ vigentes. Léelo al empezar una tarea; abre una entrada sólo si te hace falta.
 
 ## Seguridad (`seguridad`)
 
-- seguridad#1 [aprendizaje] La IP del cliente se resuelve validando las cabeceras del proxy para que no se pueda suplantar
+- seguridad#1 [aprendizaje] Las cabeceras de proxy solo se aceptan del proxy de confianza (MIMOSA_TRUSTED_PROXIES); desde cualquier otro peer manda la IP del socket
+- seguridad#2 [decision] Las trampas UDP no generan ofensa ni bloqueo por defecto: el origen de un datagrama es falsificable

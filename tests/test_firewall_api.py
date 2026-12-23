@@ -16,7 +16,7 @@ from mimosa.web.app import (
     create_app,
 )
 from mimosa.web.config import FirewallConfigStore
-from tests.helpers import MemoryFirewall
+from tests.helpers import FakeAdminRequest, MemoryFirewall
 
 
 def _get_endpoint(app, path: str, method: str = "GET"):
@@ -111,30 +111,30 @@ class FirewallApiTests(unittest.TestCase):
             timeout=5.0,
         )
 
-    def _create_firewall(self, payload: FirewallInput) -> object:
+    def _create_firewall(self, payload: FirewallInput) -> dict:
         endpoint = _get_endpoint(self.app, "/api/firewalls", "POST")
-        return endpoint(payload)
+        return endpoint(FakeAdminRequest(), payload)
 
     def test_create_firewall_persists_configuration(self) -> None:
         created = self._create_firewall(self._stub_payload())
 
-        stored = self.config_store.get(created.id)
+        stored = self.config_store.get(created["id"])
         self.assertIsNotNone(stored)
-        self.assertEqual(created.name, stored.name)
+        self.assertEqual(created["name"], stored.name)
 
         listing_endpoint = _get_endpoint(self.app, "/api/firewalls")
         listing = listing_endpoint()
-        ids = {cfg.id for cfg in listing}
-        self.assertIn(created.id, ids)
+        ids = {cfg["id"] for cfg in listing}
+        self.assertIn(created["id"], ids)
 
     def test_test_firewall_accepts_body_payload(self) -> None:
         test_endpoint = _get_endpoint(self.app, "/api/firewalls/test", "POST")
-        result = test_endpoint(self._stub_payload())
+        result = test_endpoint(FakeAdminRequest(), self._stub_payload())
         self.assertTrue(result["online"])
 
     def test_block_manager_endpoints_allow_add_and_remove(self) -> None:
         created = self._create_firewall(self._stub_payload())
-        config_id = created.id
+        config_id = created["id"]
 
         list_blocks = _get_endpoint(self.app, "/api/firewalls/{config_id}/blocks", "GET")
         add_block = _get_endpoint(self.app, "/api/firewalls/{config_id}/blocks", "POST")
@@ -143,17 +143,17 @@ class FirewallApiTests(unittest.TestCase):
         listing = list_blocks(config_id)
         self.assertEqual(listing["items"], [])
 
-        add_block(config_id, BlockInput(ip="203.0.113.10", reason="manual"))
+        add_block(FakeAdminRequest(), config_id, BlockInput(ip="203.0.113.10", reason="manual"))
         refreshed = list_blocks(config_id)
         self.assertIn("203.0.113.10", refreshed["items"])
 
-        delete_block(config_id, "203.0.113.10")
+        delete_block(FakeAdminRequest(), config_id, "203.0.113.10")
         final_listing = list_blocks(config_id)
         self.assertEqual(final_listing["items"], [])
 
     def test_blacklist_endpoints_allow_add_and_remove(self) -> None:
         created = self._create_firewall(self._stub_payload())
-        config_id = created.id
+        config_id = created["id"]
 
         list_blacklist = _get_endpoint(self.app, "/api/firewalls/{config_id}/blacklist", "GET")
         add_blacklist = _get_endpoint(self.app, "/api/firewalls/{config_id}/blacklist", "POST")
@@ -162,10 +162,10 @@ class FirewallApiTests(unittest.TestCase):
         )
 
         self.assertEqual(list_blacklist(config_id)["items"], [])
-        add_blacklist(config_id, BlacklistInput(ip="203.0.113.40", reason="manual"))
+        add_blacklist(FakeAdminRequest(), config_id, BlacklistInput(ip="203.0.113.40", reason="manual"))
         listing = list_blacklist(config_id)
         self.assertIn("203.0.113.40", listing["items"])
-        delete_blacklist(config_id, "203.0.113.40")
+        delete_blacklist(FakeAdminRequest(), config_id, "203.0.113.40")
         self.assertEqual(list_blacklist(config_id)["items"], [])
 
     def test_rule_endpoints_allow_add_and_delete(self) -> None:
@@ -175,6 +175,7 @@ class FirewallApiTests(unittest.TestCase):
 
         initial_count = len(list_rules())
         created = create_rule(
+            FakeAdminRequest(),
             RuleInput(
                 plugin="auth",
                 severity="alto",
@@ -187,7 +188,7 @@ class FirewallApiTests(unittest.TestCase):
         )
 
         self.assertEqual(len(list_rules()), initial_count + 1)
-        delete_rule(created["id"])
+        delete_rule(FakeAdminRequest(), created["id"])
         self.assertEqual(len(list_rules()), initial_count)
 
 
@@ -220,9 +221,9 @@ class FirewallEnvIntegrationTests(unittest.TestCase):
             self.app, "/api/firewalls/{config_id}/block_rule_stats", "GET"
         )
 
-        created = create_firewall(payload)
+        created = create_firewall(FakeAdminRequest(), payload)
         try:
-            stats = block_rule_stats(created.id)
+            stats = block_rule_stats(created["id"])
         except HTTPException as exc:
             self.assertIn(exc.status_code, (501, 502))
             return
@@ -238,9 +239,9 @@ class FirewallEnvIntegrationTests(unittest.TestCase):
         create_firewall = _get_endpoint(self.app, "/api/firewalls", "POST")
         flush_states = _get_endpoint(self.app, "/api/firewalls/{config_id}/flush_states", "POST")
 
-        created = create_firewall(payload)
+        created = create_firewall(FakeAdminRequest(), payload)
         try:
-            result = flush_states(created.id)
+            result = flush_states(FakeAdminRequest(), created["id"])
         except HTTPException as exc:
             self.assertIn(exc.status_code, (501, 502))
             return
