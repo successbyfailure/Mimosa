@@ -64,9 +64,21 @@ Ver `scripts/README.md` para documentación detallada.
 
 ## El proyecto
 
-- Cómo se arranca: _(pendiente)_
-- Cómo se prueba: _(pendiente)_
-- Qué no se toca sin preguntar: _(pendiente)_
+- Qué es: núcleo de defensa para homelabs: recibe ofensas de sus plugins
+  (proxytrap, portdetector, MimosaNPM), aplica reglas y bloquea IPs
+  temporalmente en OPNsense/pfSense vía alias. Backend FastAPI
+  (`mimosa/`), UI SPA en SvelteKit (`mimosa-ui/`, servida desde
+  `mimosa/web/static/ui/`), BD SQLite en `data/` (Postgres opcional).
+- Cómo se arranca: en desarrollo, `uvicorn mimosa.web.app:app --reload`
+  (puerto 8000). **Este checkout es el despliegue de producción**: corre como
+  contenedor con `docker compose up -d`, la web real en el 6000 y con puertos
+  trampa que bloquean a quien se conecta — lee `docs/knowledge/despliegue.md`
+  antes de tocar o diagnosticar nada en caliente.
+- Cómo se prueba: `pytest` (tests en `tests/`). Los tests contra firewall real
+  solo corren si están las variables `TEST_FIREWALL_*` (ver «Testing»).
+- Qué no se toca sin preguntar: `data/` (BD y config de producción),
+  `docker-compose.yml` y el contenedor en marcha, el firewall pfSense real
+  (10.0.0.1) y sus aliases, y los secretos (`.env`).
 
 ## Cómo trabajar
 
