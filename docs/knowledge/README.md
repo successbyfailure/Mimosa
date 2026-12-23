@@ -14,4 +14,18 @@ vigentes. Léelo al empezar una tarea; abre una entrada sólo si te hace falta.
   marca obsoleta una entrada en cuanto veas que ya no es cierta. No edites
   este índice a mano.
 
-_Aún no hay entradas._
+## Datos (`datos`)
+
+- datos#1 [problema] La base de datos crece sin límite: sin retención automática hay que purgarla a mano cada pocos meses
+
+## Despliegue (`despliegue`)
+
+- despliegue#1 [referencia] Este checkout es producción: la web real escucha en el 6000 y los puertos 8000/8080/3000/5000/8001 son trampas
+
+## Interfaz web (`ui`)
+
+- ui#1 [decision] La interfaz es una SPA SvelteKit servida por FastAPI; las plantillas antiguas son código muerto
+
+## Seguridad (`seguridad`)
+
+- seguridad#1 [aprendizaje] La IP del cliente se resuelve validando las cabeceras del proxy para que no se pueda suplantar
