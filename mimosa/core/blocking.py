@@ -225,7 +225,7 @@ class BlockManager:
         self._blocks.clear()
         self._history.clear()
         now = datetime.now(timezone.utc)
-        stale_ids: List[int] = []
+        stale_entries: List[BlockEntry] = []
         seen_active_ips: set[str] = set()
         with self._connection() as conn:
             rows = conn.execute(
@@ -245,23 +245,35 @@ class BlockManager:
                 if entry.removed_at is None:
                     entry.removed_at = entry.expires_at if is_expired and entry.expires_at else now
                 if entry.id is not None:
-                    stale_ids.append(entry.id)
+                    stale_entries.append(entry)
             self._history.append(entry)
             if entry.active:
                 self._blocks[entry.ip] = entry
                 seen_active_ips.add(entry.ip)
-        if stale_ids:
-            removed_at = now.isoformat()
-            placeholders = ",".join("?" for _ in stale_ids)
-            with self._connection() as conn:
-                conn.execute(
-                    f"""
-                    UPDATE blocks
-                    SET active = 0,
-                        removed_at = COALESCE(removed_at, expires_at, ?)
-                    WHERE id IN ({placeholders});
-                    """,
-                    (removed_at, *stale_ids),
+        if stale_entries:
+            updates = [
+                ((entry.removed_at or now).isoformat(), entry.id)
+                for entry in stale_entries
+            ]
+            try:
+                with self._connection() as conn:
+                    conn.executemany(
+                        """
+                        UPDATE blocks
+                        SET active = 0,
+                            removed_at = COALESCE(removed_at, ?)
+                        WHERE id = ?;
+                        """,
+                        updates,
+                    )
+            except DatabaseError as exc:
+                # El estado en memoria ya es correcto; sin esta limpieza la app
+                # sigue defendiendo, así que no se aborta el arranque.
+                logger.warning(
+                    "No se pudo persistir la limpieza de %d bloqueos obsoletos "
+                    "al cargar el estado (se reintentará en el próximo arranque): %s",
+                    len(stale_entries),
+                    exc,
                 )
 
     def _load_settings(self) -> None:
@@ -408,11 +420,13 @@ class BlockManager:
 
         with self._lock:
             removed = self._blocks.pop(ip, None)
-            for entry in reversed(self._history):
-                if entry.ip == ip and entry.removed_at is None:
+            # El orden de _history difiere entre carga (DESC) y runtime
+            # (append), así que se elige por flag active, no por posición.
+            for entry in self._history:
+                if entry.ip == ip and entry.active:
                     entry.active = False
-                    entry.removed_at = now
-                    break
+                    if entry.removed_at is None:
+                        entry.removed_at = now
 
         if removed:
             logger.info(f"IP desbloqueada: {ip}")
