@@ -162,17 +162,12 @@ def ensure_database(path: Path | str = DEFAULT_DB_PATH) -> Path:
         if "blocks_count" not in ip_columns:
             conn.execute("ALTER TABLE ip_profiles ADD COLUMN blocks_count INTEGER DEFAULT 0;")
             backfill_block_counts = True
+        backfill_block_counts_month = False
         if "blocks_count_month" not in ip_columns:
             conn.execute("ALTER TABLE ip_profiles ADD COLUMN blocks_count_month INTEGER DEFAULT 0;")
-            conn.execute("""
-                UPDATE ip_profiles
-                SET blocks_count_month = (
-                    SELECT COUNT(*)
-                    FROM blocks b
-                    WHERE b.ip = ip_profiles.ip
-                      AND b.created_at >= datetime('now', '-30 days')
-                );
-            """)
+            # El backfill se hace más abajo: la tabla blocks aún no existe
+            # cuando la base de datos es nueva.
+            backfill_block_counts_month = True
         if "last_offense_at" not in ip_columns:
             conn.execute("ALTER TABLE ip_profiles ADD COLUMN last_offense_at TEXT;")
             backfill_offense_counts = True
@@ -301,6 +296,18 @@ def ensure_database(path: Path | str = DEFAULT_DB_PATH) -> Path:
                     SELECT MAX(b.created_at)
                     FROM blocks b
                     WHERE b.ip = ip_profiles.ip
+                );
+                """
+            )
+        if backfill_block_counts_month:
+            conn.execute(
+                """
+                UPDATE ip_profiles
+                SET blocks_count_month = (
+                    SELECT COUNT(*)
+                    FROM blocks b
+                    WHERE b.ip = ip_profiles.ip
+                      AND b.created_at >= datetime('now', '-30 days')
                 );
                 """
             )
@@ -575,17 +582,12 @@ def _ensure_postgres(db) -> None:
         if not _postgres_column_exists(conn, "ip_profiles", "blocks_count"):
             conn.execute("ALTER TABLE ip_profiles ADD COLUMN blocks_count INTEGER DEFAULT 0;")
             backfill_block_counts = True
+        backfill_block_counts_month = False
         if not _postgres_column_exists(conn, "ip_profiles", "blocks_count_month"):
             conn.execute("ALTER TABLE ip_profiles ADD COLUMN blocks_count_month INTEGER DEFAULT 0;")
-            conn.execute("""
-                UPDATE ip_profiles
-                SET blocks_count_month = (
-                    SELECT COUNT(*)
-                    FROM blocks b
-                    WHERE b.ip = ip_profiles.ip
-                      AND b.created_at >= NOW() - INTERVAL '30 days'
-                );
-            """)
+            # El backfill se hace más abajo: la tabla blocks aún no existe
+            # cuando la base de datos es nueva.
+            backfill_block_counts_month = True
         if not _postgres_column_exists(conn, "ip_profiles", "last_offense_at"):
             conn.execute("ALTER TABLE ip_profiles ADD COLUMN last_offense_at TEXT;")
             backfill_offense_counts = True
@@ -712,6 +714,18 @@ def _ensure_postgres(db) -> None:
                     SELECT MAX(b.created_at)
                     FROM blocks b
                     WHERE b.ip = ip_profiles.ip
+                );
+                """
+            )
+        if backfill_block_counts_month:
+            conn.execute(
+                """
+                UPDATE ip_profiles
+                SET blocks_count_month = (
+                    SELECT COUNT(*)
+                    FROM blocks b
+                    WHERE b.ip = ip_profiles.ip
+                      AND b.created_at >= NOW() - INTERVAL '30 days'
                 );
                 """
             )
