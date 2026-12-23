@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.13.1
+- **Bloqueos**: al reiniciar ya no se recargan como activos bloqueos caducados o duplicados, y la limpieza persiste `removed_at` correcto por entrada.
+- **pfSense**: `apply` viaja en el body JSON del alias (la API v2 no admite query params con body JSON); el cambio ya no queda «pendiente de aplicar».
+- **Robustez**: un `database is locked` durante la limpieza de arranque ya no impide arrancar la app.
+
 ## 1.13.0
 - **Seguridad**: las cabeceras de proxy (`X-Real-IP`/`X-Forwarded-For`) solo se aceptan de los proxies en `MIMOSA_TRUSTED_PROXIES` (por defecto localhost); del resto se usa la IP del socket.
 - **Seguridad**: las trampas UDP del portdetector ya no generan ofensas ni bloqueos por defecto (origen falsificable); opt-in con `udp_blocking`.
