@@ -559,6 +559,47 @@ def create_app(
             gateway = None
         block_manager.purge_expired(firewall_gateway=gateway)
 
+    offense_purge_state: Dict[str, Optional[datetime]] = {"last_run": None}
+
+    def _env_int(name: str, default: int) -> int:
+        raw = os.getenv(name)
+        if raw is None or not raw.strip():
+            return default
+        try:
+            return int(raw)
+        except ValueError:
+            return default
+
+    def _purge_old_offenses_if_due(now: Optional[datetime] = None) -> None:
+        """Purga diaria de ofensas más antiguas que la retención.
+
+        Las IPs con MIMOSA_PURGE_EXEMPT_MIN_BLOCKS o más bloqueos acumulados
+        (atacantes habituales) quedan exentas. Corre dentro del ciclo de
+        mantenimiento (hilo aparte), nunca en la ruta de las peticiones web.
+        """
+
+        now = now or datetime.now(timezone.utc)
+        last_run = offense_purge_state["last_run"]
+        if last_run is not None and now - last_run < timedelta(days=1):
+            return
+        # Se marca antes de purgar: si la purga falla, no se reintenta en
+        # cada pasada del mantenimiento (cada minuto) sino al día siguiente.
+        offense_purge_state["last_run"] = now
+        retention_days = _env_int("MIMOSA_OFFENSE_RETENTION_DAYS", 90)
+        if retention_days <= 0:
+            return
+        deleted = offense_store.purge_old_offenses(
+            retention_days=retention_days,
+            exempt_min_blocks=_env_int("MIMOSA_PURGE_EXEMPT_MIN_BLOCKS", 4),
+            batch_size=_env_int("MIMOSA_OFFENSE_PURGE_BATCH_SIZE", 10_000),
+        )
+        if deleted:
+            logger.info(
+                "Purga de ofensas: %d filas de más de %d días eliminadas",
+                deleted,
+                retention_days,
+            )
+
     def _run_block_maintenance() -> None:
         gateway: FirewallGateway | None = None
         try:
@@ -569,6 +610,7 @@ def create_app(
         block_manager.purge_expired(firewall_gateway=gateway)
         if block_manager.ip_forget_days > 0:
             block_manager.forget_inactive_ips(block_manager.ip_forget_days)
+        _purge_old_offenses_if_due()
         if not gateway:
             return
 

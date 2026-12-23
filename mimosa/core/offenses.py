@@ -650,6 +650,57 @@ class OffenseStore:
 
         return int(row[0]) if row else 0
 
+    def purge_old_offenses(
+        self,
+        *,
+        retention_days: int,
+        exempt_min_blocks: int = 4,
+        batch_size: int = 10_000,
+    ) -> int:
+        """Borra por lotes las ofensas más antiguas que la retención.
+
+        Las IPs con ``exempt_min_blocks`` o más bloqueos acumulados
+        (``ip_profiles.blocks_count``, los «atacantes habituales») quedan
+        exentas: sus ofensas se conservan aunque superen la retención. Con
+        ``exempt_min_blocks <= 0`` no se exime a ninguna IP. Cada lote va en
+        su propia transacción para no retener el bloqueo de escritura de
+        SQLite durante todo el borrado. Devuelve el total de filas borradas.
+        """
+
+        if retention_days <= 0:
+            return 0
+        cutoff = datetime.now(timezone.utc) - timedelta(days=retention_days)
+        batch_size = max(int(batch_size), 1)
+
+        exempt_clause = ""
+        params: tuple = (cutoff.isoformat(),)
+        if exempt_min_blocks > 0:
+            exempt_clause = (
+                "\n                      AND source_ip NOT IN ("
+                "SELECT ip FROM ip_profiles"
+                " WHERE COALESCE(blocks_count, 0) >= ?)"
+            )
+            params += (exempt_min_blocks,)
+        params += (batch_size,)
+        query = f"""
+                DELETE FROM offenses
+                WHERE id IN (
+                    SELECT id
+                    FROM offenses
+                    WHERE created_at < ?{exempt_clause}
+                    LIMIT ?
+                );
+                """
+
+        total = 0
+        while True:
+            with self._connection() as conn:
+                deleted = max(conn.execute(query, params).rowcount or 0, 0)
+            total += deleted
+            if deleted < batch_size:
+                break
+        return total
+
     def offense_counts_by_ip(self, since: Optional[datetime] = None) -> Dict[str, int]:
         """Devuelve recuentos de ofensas agregados por IP."""
 
