@@ -433,8 +433,11 @@ class PFSenseRestClient(FirewallGateway):
             "descr": description,
             "enabled": True,
         }
-        params = {"apply": "true"} if self._apply_changes else None
-        self._request("POST", "/firewall/alias", params=params, json=payload)
+        if self._apply_changes:
+            # La API REST v2 lee los parámetros de control (apply) del body
+            # según el content-type; no admite mezclar body JSON y query string.
+            payload["apply"] = True
+        self._request("POST", "/firewall/alias", json=payload)
         return True
 
     def _update_alias(
@@ -453,10 +456,11 @@ class PFSenseRestClient(FirewallGateway):
         if addresses is not None:
             payload["address"] = addresses
             payload["detail"] = ["Mimosa"] * len(addresses)
-        params = {"id": alias_id}
         if self._apply_changes:
-            params["apply"] = "true"
-        self._request("PATCH", "/firewall/alias", params=params, json=payload)
+            # La API REST v2 lee los parámetros de control (apply) del body
+            # según el content-type; no admite mezclar body JSON y query string.
+            payload["apply"] = True
+        self._request("PATCH", "/firewall/alias", json=payload)
 
     def _parse_alias_addresses(self, alias: Dict[str, object]) -> List[str]:
         addresses = alias.get("address") or alias.get("addresses")
