@@ -457,8 +457,6 @@ class PFSenseRestClient(FirewallGateway):
         if self._apply_changes:
             params["apply"] = "true"
         self._request("PATCH", "/firewall/alias", params=params, json=payload)
-        if self._apply_changes:
-            self.apply_changes()
 
     def _parse_alias_addresses(self, alias: Dict[str, object]) -> List[str]:
         addresses = alias.get("address") or alias.get("addresses")

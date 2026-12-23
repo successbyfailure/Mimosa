@@ -224,6 +224,9 @@ class BlockManager:
 
         self._blocks.clear()
         self._history.clear()
+        now = datetime.now(timezone.utc)
+        stale_ids: List[int] = []
+        seen_active_ips: set[str] = set()
         with self._connection() as conn:
             rows = conn.execute(
                 """
@@ -235,9 +238,31 @@ class BlockManager:
             ).fetchall()
         for row in rows:
             entry = self._deserialize_row(row)
+            is_expired = bool(entry.active and entry.expires_at and entry.expires_at <= now)
+            is_duplicate_active = bool(entry.active and entry.ip in seen_active_ips)
+            if is_expired or is_duplicate_active:
+                entry.active = False
+                if entry.removed_at is None:
+                    entry.removed_at = entry.expires_at if is_expired and entry.expires_at else now
+                if entry.id is not None:
+                    stale_ids.append(entry.id)
             self._history.append(entry)
-            if entry.active and (not entry.expires_at or entry.expires_at > datetime.now(timezone.utc)):
+            if entry.active:
                 self._blocks[entry.ip] = entry
+                seen_active_ips.add(entry.ip)
+        if stale_ids:
+            removed_at = now.isoformat()
+            placeholders = ",".join("?" for _ in stale_ids)
+            with self._connection() as conn:
+                conn.execute(
+                    f"""
+                    UPDATE blocks
+                    SET active = 0,
+                        removed_at = COALESCE(removed_at, expires_at, ?)
+                    WHERE id IN ({placeholders});
+                    """,
+                    (removed_at, *stale_ids),
+                )
 
     def _load_settings(self) -> None:
         with self._connection() as conn:
@@ -310,6 +335,15 @@ class BlockManager:
 
         with self._connection() as conn:
             self._touch_ip_profile(conn, ip, seen_at=now)
+            conn.execute(
+                """
+                UPDATE blocks
+                SET active = 0,
+                    removed_at = COALESCE(removed_at, ?)
+                WHERE ip = ? AND active = 1;
+                """,
+                (now.isoformat(), ip),
+            )
             entry_id = insert_returning_id(
                 conn,
                 """
@@ -351,6 +385,11 @@ class BlockManager:
         )
 
         with self._lock:
+            for existing in self._history:
+                if existing.ip == ip and existing.active:
+                    existing.active = False
+                    if existing.removed_at is None:
+                        existing.removed_at = now
             self._blocks[ip] = entry
             self._history.append(entry)
 
@@ -369,8 +408,9 @@ class BlockManager:
 
         with self._lock:
             removed = self._blocks.pop(ip, None)
-            for entry in self._history:
+            for entry in reversed(self._history):
                 if entry.ip == ip and entry.removed_at is None:
+                    entry.active = False
                     entry.removed_at = now
                     break
 
