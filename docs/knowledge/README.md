@@ -22,6 +22,10 @@ vigentes. Léelo al empezar una tarea; abre una entrada sólo si te hace falta.
 
 - despliegue#1 [referencia] Este checkout es producción: la web real escucha en el 6000 y los puertos 8000/8080/3000/5000/8001 son trampas
 
+## Firewalls (`firewalls`)
+
+- firewalls#1 [aprendizaje] La API REST v2 de pfSense lee los parámetros de control (apply) del body, no de la query string
+
 ## Interfaz web (`ui`)
 
 - ui#1 [decision] La interfaz es una SPA SvelteKit servida por FastAPI; las plantillas antiguas son código muerto
@@ -30,3 +34,4 @@ vigentes. Léelo al empezar una tarea; abre una entrada sólo si te hace falta.
 
 - seguridad#1 [aprendizaje] Las cabeceras de proxy solo se aceptan del proxy de confianza (MIMOSA_TRUSTED_PROXIES); desde cualquier otro peer manda la IP del socket
 - seguridad#2 [decision] Las trampas UDP no generan ofensa ni bloqueo por defecto: el origen de un datagrama es falsificable
+- seguridad#3 [aprendizaje] Las cabeceras de proxy solo valen si se valida el peer del socket

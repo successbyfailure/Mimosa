@@ -4,7 +4,7 @@ objetivo: Que el servicio real siga sano: base de datos contenida y bloqueos coh
 prioridad: P0
 estado: activa
 creada: 2026-12-23
-siguiente: 7
+siguiente: 8
 ---
 
 - [ ] #1 Dejar de resucitar bloqueos caducados o duplicados al reiniciar
@@ -13,8 +13,9 @@ siguiente: 7
   - porque: Al arrancar se recargaban como activos bloqueos ya caducados o repetidos y la lista divergía del firewall
   - comprobar: pytest tests/test_blocking.py tests/test_pfrest.py pasa y tras reiniciar no reaparecen bloqueos caducados
   - zona: mimosa/core/blocking.py, mimosa/core/pfrest.py, mimosa/core/storage.py, tests
-  - nota: El arreglo ya está escrito en el árbol de trabajo, sin commitear: desactiva caducados y duplicados al cargar y al bloquear, evita un apply doble en pfSense, aplaza el backfill mensual hasta crear las tablas y sube la versión a 1.12.8 con tests nuevos.
-  - revisar: 2026-12-23 · Cambios sin commitear de una sesión anterior; falta ejecutar sus tests, commitear y desplegar.
+  - nota: El arreglo ya está escrito en el árbol de trabajo, sin commitear. OJO: la revisión Fable del diff (23-12-2026) encontró 4 fallos importantes que corregir ANTES de commitear/desplegar: (1) pfrest.py:459 — _update_alias quitó apply_changes() y manda apply=true como query param en el PATCH, pero la API v2 de pfSense lee los parámetros de control del body: el bloqueo puede quedar pendiente sin aplicar; (2) blocking.py:411 — remove() recorre reversed(_history) pero tras _load_state el historial viene DESC, así que estampa la fila más vieja y la activa queda activa para siempre; (3) blocking.py:261 — el UPDATE de limpieza persiste expires_at futuro como removed_at en duplicados no caducados; (4) blocking.py:256 — _load_state ahora escribe en __init__: un «database is locked» al arrancar tumba la app entera.
+  - por: fulcrum:9e19e6a0-b1ea-4f15-8073-e2ceaabfa7df
+  - revisar: 2026-12-23 · la sesión terminó su turno sin cerrarla
   - actualizada: 2026-12-23
 - [ ] #2 ¿Cuánto histórico de ofensas conservamos en la base de datos?
   - tipo: pregunta
@@ -43,4 +44,13 @@ siguiente: 7
   - estado: borrador
   - porque: Si el host muere, restaurar Mimosa depende hoy de la memoria de alguien; el roadmap ya la pedía
   - ref: PROXIMOS_PASOS.md
+  - actualizada: 2026-12-23
+- [ ] #7 Purga manual de la BD de producción (14 GB), con parada breve del servicio
+  - estado: en_curso
+  - complejidad: media
+  - porque: La BD ahoga el host de 1 GB ya; la retención automática (#3) espera una decisión y no llega a tiempo.
+  - comprobar: Ofensas >90 días borradas, VACUUM e integrity_check ok, contenedor arrancado y la web del 6000 respondiendo.
+  - zona: data/mimosa.db
+  - nota: Mismo criterio que la purga de julio (90 días, la opción recomendada en la pregunta #2; la purga puntual no prejuzga la decisión de retención). Copia previa en data/mimosa.db.bak-20261223. Log en /home/sauron/purge-20261223.log.
+  - por: fulcrum:e6fcb9c8-af04-4f5d-9281-803dada99d6d
   - actualizada: 2026-12-23
