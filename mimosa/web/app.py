@@ -27,6 +27,17 @@ from pydantic import BaseModel, Field
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
+from mimosa.web.logging_setup import (
+    RequestIdMiddleware,
+    json_logging_enabled,
+    setup_logging,
+)
+
+# Antes de cualquier log propio: uvicorn ya configuró sus loggers cuando se
+# importa este módulo, así que aquí se le puede pisar el formato si
+# MIMOSA_LOG_JSON lo pide (sin la variable no toca nada).
+setup_logging()
+
 logger = logging.getLogger(__name__)
 
 from mimosa.core.api import FirewallGateway
@@ -581,6 +592,9 @@ def create_app(
         max_age=session_max_age,
         same_site="lax",
     )
+    # El último para quedar el más externo: el id de petición cubre al resto
+    # de middlewares y al access log de uvicorn.
+    app.add_middleware(RequestIdMiddleware)
 
     def _select_gateway() -> FirewallGateway:
         configs = [config for config in config_store.list() if config.enabled]
@@ -3704,7 +3718,16 @@ def create_app(
             )
 
         def _run() -> None:
-            config = uvicorn.Config(unblock_app, host="0.0.0.0", port=unblock_port, log_level="warning")
+            # Con logs JSON, log_config=None evita que este Config reaplique
+            # el dictConfig por defecto de uvicorn y devuelva los loggers
+            # compartidos (incluidos los access logs) al formato plano.
+            config = uvicorn.Config(
+                unblock_app,
+                host="0.0.0.0",
+                port=unblock_port,
+                log_level="warning",
+                log_config=None if json_logging_enabled() else uvicorn.config.LOGGING_CONFIG,
+            )
             server = uvicorn.Server(config)
             server.run()
 
