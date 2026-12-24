@@ -6,6 +6,7 @@ import contextlib
 import html
 import json
 import logging
+import math
 import os
 import re
 import secrets
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 from mimosa.core.api import FirewallGateway
 from mimosa.core.blocking import BlockEntry, BlockManager
 from mimosa.core.client_ip import resolve_client_ip
+from mimosa.core.rate_limit import FailureRateLimiter
 from mimosa.core.database import (
     DatabaseConfigStore,
     DatabaseError,
@@ -474,6 +476,39 @@ def create_app(
             return False
         return secrets.compare_digest(token, config.api_token)
 
+    def _env_positive_number(name: str, default: float) -> float:
+        try:
+            value = float(os.environ.get(name, ""))
+        except ValueError:
+            return default
+        return value if value > 0 else default
+
+    auth_rate_limiter = FailureRateLimiter(
+        max_failures=int(_env_positive_number("MIMOSA_RATE_LIMIT_MAX_FAILURES", 5)),
+        window_seconds=_env_positive_number("MIMOSA_RATE_LIMIT_WINDOW_SECONDS", 60),
+        penalty_seconds=_env_positive_number("MIMOSA_RATE_LIMIT_PENALTY_SECONDS", 300),
+    )
+    # Expuesto para que los tests puedan inyectar un reloj falso.
+    app.state.auth_rate_limiter = auth_rate_limiter
+
+    def _rate_limit_retry_after(kind: str, client_ip: str) -> int | None:
+        remaining = auth_rate_limiter.retry_after(f"{kind}:{client_ip}")
+        if remaining is None:
+            return None
+        return max(1, math.ceil(remaining))
+
+    def _enforce_rate_limit(kind: str, request: Request) -> str:
+        """Devuelve la IP del cliente; 429 si está castigada por fallos previos."""
+        client_ip = _extract_real_ip(request)
+        retry_after = _rate_limit_retry_after(kind, client_ip)
+        if retry_after is not None:
+            raise HTTPException(
+                status_code=429,
+                detail="Demasiados intentos fallidos; espera antes de reintentar.",
+                headers={"Retry-After": str(retry_after)},
+            )
+        return client_ip
+
     def _is_public_api(path: str) -> bool:
         return (
             path.startswith("/api/public")
@@ -510,8 +545,20 @@ def create_app(
             if (path == "/api" or path.startswith("/api/")) and not _is_public_api(path):
                 if not _current_user(request):
                     if _is_homeassistant_api(path) and not _is_homeassistant_config_api(path):
+                        client_ip = _extract_real_ip(request)
+                        retry_after = _rate_limit_retry_after("token", client_ip)
+                        if retry_after is not None:
+                            return JSONResponse(
+                                status_code=429,
+                                content={
+                                    "detail": "Demasiados intentos fallidos; espera antes de reintentar."
+                                },
+                                headers={"Retry-After": str(retry_after)},
+                            )
                         if _homeassistant_token_valid(request):
                             return await call_next(request)
+                        if _extract_homeassistant_token(request):
+                            auth_rate_limiter.register_failure(f"token:{client_ip}")
                     return JSONResponse(
                         status_code=401,
                         content={"detail": "Autenticación requerida"},
@@ -1035,8 +1082,10 @@ def create_app(
 
     @app.post("/api/auth/login")
     def login(payload: LoginInput, request: Request) -> Dict[str, Dict[str, str]]:
+        client_ip = _enforce_rate_limit("login", request)
         account = user_store.authenticate(payload.username, payload.password)
         if not account:
+            auth_rate_limiter.register_failure(f"login:{client_ip}")
             raise HTTPException(status_code=401, detail="Credenciales inválidas")
         request.session["user"] = {"username": account.username, "role": account.role}
         return {"user": {"username": account.username, "role": account.role}}
@@ -2180,6 +2229,7 @@ def create_app(
 
     @app.post("/api/plugins/mimosanpm/ingest", status_code=202)
     def ingest_mimosanpm(payload: MimosaNpmBatchInput, request: Request) -> Dict[str, object]:
+        client_ip = _enforce_rate_limit("token", request)
         config = plugin_store.get_mimosanpm()
         if not config.enabled:
             raise HTTPException(
@@ -2199,6 +2249,8 @@ def create_app(
             or not shared_secret
             or not secrets.compare_digest(token, shared_secret)
         ):
+            if token:
+                auth_rate_limiter.register_failure(f"token:{client_ip}")
             raise HTTPException(status_code=401, detail="Token inválido para MimosaNPM")
         if not payload.alerts:
             raise HTTPException(status_code=400, detail="No se enviaron alertas")
