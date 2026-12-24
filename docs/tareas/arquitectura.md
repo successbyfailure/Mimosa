@@ -15,12 +15,14 @@ siguiente: 10
   - ref: MIGRATION_PLAN.md
   - hecho: 2026-12-24
   - actualizada: 2026-12-24
-- [ ] #3 Documentar cómo está montado el sistema hoy
-  - estado: lista
+- [x] #3 Documentar cómo está montado el sistema hoy
   - complejidad: media
   - porque: El mapa de documentación espera una arquitectura que no existe y quien llega nuevo empieza a ciegas
   - comprobar: docs/ARQUITECTURA.md describe el sistema tal y como es hoy (componentes, flujo ofensa→bloqueo, datos, despliegue) y coincide con el código; el mapa de docs lo enlaza
   - zona: docs/ARQUITECTURA.md, docs/README.md
+  - nota: Integrada en main como 3a43ea5 (cherry-pick de be4c4b2). Verificado de primera mano: docs/ARQUITECTURA.md existe (202 líneas) con diagrama mermaid, componentes, flujo ofensa→bloqueo, modelo de datos, API/auth (incluye /healthz, /metrics, rate limiting, logs JSON de la 1.15.0) y despliegue real (6000/6001/6002 y trampas); el mapa docs/README.md lo enlaza. Solo .md, sin suite. El coder contrastó las afirmaciones contra app.py, storage.py, rules.py, blocking.py, sense.py/pfrest.py y el compose.
+  - por: fulcrum:b830d2c4-3cbf-4a71-860e-01f21a0968b7
+  - hecho: 2026-12-24 · 3a43ea5
   - actualizada: 2026-12-24
 
 ## #2 Completar la reorganización del código por capas
@@ -31,12 +33,13 @@ siguiente: 10
   - porque: Solo tiene sentido si se decide retomar el plan; hoy las capas nuevas están casi vacías
   - actualizada: 2026-12-24
 - [ ] #5 Extraer la persistencia a repositorios manteniendo el comportamiento actual
-  - estado: lista
   - complejidad: alta
   - porque: Fase 2 del plan de migración: separa el SQL de la lógica y permite testear sin BD; es la primera fase pendiente
   - comprobar: La suite entera pasa sin cambios de comportamiento; BlockManager, OffenseStore y OffenseRuleStore delegan la persistencia en repositorios con tests propios que no levantan la web
   - zona: mimosa/core/repositories, mimosa/core/blocking.py, mimosa/core/offenses.py, mimosa/core/rules.py, mimosa/core/storage.py, tests
+  - nota: Encargada a un coder (Agent/claude) con Fulcrum MCP caído; ronda arquitectura aprobada por el usuario el 24-12
   - espera: operacion#3, operacion#5
+  - devuelta: 2026-12-24 · Parcial, en main (1.15.1): BlockRepository (b86c643) y OffenseRepository (ed9c76d). Verificado: suite entera 119 passed, 3 skipped; SQL comparado con el anterior, equivalente. FALTA OffenseRuleStore: rules.py aún ejecuta su propio SQL y no hay RuleRepository. El coder terminó sin hacer esa parte.
   - actualizada: 2026-12-24
 - [ ] #6 Extraer la lógica de negocio a servicios
   - porque: Fase 3 del plan: la lógica de bloqueos, ofensas y reglas queda testeable y desacoplada de la persistencia
