@@ -49,18 +49,13 @@ Esta es la guía completa de la documentación de Mimosa. Usa este índice para 
 
 ---
 
-### [SECURITY_REVIEW.md](SECURITY_REVIEW.md)
-**Auditoría de seguridad y mejores prácticas**
+### [docs/knowledge/seguridad.md](docs/knowledge/seguridad.md)
+**Estado de seguridad del proyecto**
 
-- Resumen de auditoría de seguridad
-- Archivos sensibles protegidos
-- Protecciones en Git y Docker
-- Herramientas de verificación
-- Resultados de auditoría
-- Recomendaciones
-- Referencias de seguridad
+- Estado actual de seguridad y decisiones tomadas
+- Mantenido en la base de conocimiento (`docs/knowledge/`)
 
-**Ideal para:** Revisión de seguridad, cumplimiento, mejores prácticas
+**Ideal para:** Revisión de seguridad, mejores prácticas
 
 ---
 
@@ -125,7 +120,6 @@ Mimosa/
 ├── README.md                    # Documentación principal
 ├── AGENTS.md                    # Guía para contribuidores
 ├── CHANGELOG.md                 # Historial de cambios
-├── SECURITY_REVIEW.md           # Auditoría de seguridad
 ├── DOCUMENTATION.md             # Este archivo (índice maestro)
 │
 ├── scripts/                     # Scripts de utilidad
@@ -168,10 +162,9 @@ Mimosa/
 
 ### Para Mantenimiento
 1. [scripts/diagnose_opnsense.py](scripts/diagnose_opnsense.py) - Diagnóstico OPNsense
-2. [SECURITY_REVIEW.md](SECURITY_REVIEW.md) - Auditoría de seguridad
 
 ### Para Seguridad
-1. [SECURITY_REVIEW.md](SECURITY_REVIEW.md) - Auditoría completa
+1. [docs/knowledge/seguridad.md](docs/knowledge/seguridad.md) - Estado de seguridad del proyecto
 2. [.gitignore](.gitignore) - Archivos protegidos
 3. [.dockerignore](.dockerignore) - Exclusiones de imagen
 
@@ -230,7 +223,7 @@ Al añadir o actualizar documentación:
 
 - **Issues:** [GitHub Issues](https://github.com/successbyfailure/mimosa/issues)
 - **Contribuciones:** Ver [AGENTS.md](AGENTS.md)
-- **Seguridad:** Ver [SECURITY_REVIEW.md](SECURITY_REVIEW.md)
+- **Seguridad:** Ver [docs/knowledge/seguridad.md](docs/knowledge/seguridad.md)
 
 ---
 

@@ -58,7 +58,7 @@ Ver `scripts/README.md` para documentación detallada.
 - `README.md` - Documentación principal del proyecto
 - `AGENTS.md` - Este archivo (guía para contribuidores)
 - `CHANGELOG.md` - Historial de cambios
-- `SECURITY_REVIEW.md` - Auditoría de seguridad y mejores prácticas
+- `docs/knowledge/seguridad.md` - Estado de seguridad del proyecto
 - `reference_docs/` - Documentación de APIs externas (OPNsense)
 - `scripts/README.md` - Documentación de scripts de utilidad
 

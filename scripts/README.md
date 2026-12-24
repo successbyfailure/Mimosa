@@ -150,6 +150,6 @@ Los scripts Python requieren las dependencias de `requirements.txt`. Ejecutarlos
 
 ## 📚 Ver También
 
-- [SECURITY_REVIEW.md](../SECURITY_REVIEW.md) - Auditoría de seguridad
+- [docs/knowledge/seguridad.md](../docs/knowledge/seguridad.md) - Estado de seguridad del proyecto
 - [AGENTS.md](../AGENTS.md) - Guía para contribuidores
 - [reference_docs/](../reference_docs/) - Documentación de APIs
