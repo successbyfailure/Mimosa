@@ -394,6 +394,8 @@ def create_app(
 
     offense_store = offense_store or OffenseStore()
     db = get_database(db_path=offense_store.db_path)
+    # Expuesta para que /healthz la compruebe y los tests puedan sustituirla.
+    app.state.database = db
     db_config_store = DatabaseConfigStore()
     block_manager = block_manager or BlockManager(
         db_path=offense_store.db_path, whitelist_checker=offense_store.is_whitelisted
@@ -514,6 +516,7 @@ def create_app(
             path.startswith("/api/public")
             or path.startswith("/api/auth")
             or path == "/api/plugins/mimosanpm/ingest"
+            or path == "/healthz"
         )
 
     def _is_homeassistant_api(path: str) -> bool:
@@ -666,16 +669,20 @@ def create_app(
         except httpx.HTTPError as exc:
             logger.warning("No se pudo sincronizar bloques con el firewall: %s", exc)
 
-    async def _block_maintenance_loop() -> None:
+    def _maintenance_interval_seconds() -> int:
         interval_raw = os.getenv("MIMOSA_BLOCK_MAINTENANCE_INTERVAL_SECONDS", "60")
         try:
-            interval = max(int(interval_raw), 15)
+            return max(int(interval_raw), 15)
         except ValueError:
-            interval = 60
+            return 60
+
+    async def _block_maintenance_loop() -> None:
+        interval = _maintenance_interval_seconds()
 
         while True:
             try:
                 await asyncio.to_thread(_run_block_maintenance)
+                app.state.block_maintenance_last_run = datetime.now(timezone.utc)
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -2142,6 +2149,90 @@ def create_app(
             for item in ordered[:limit]
         ]
 
+    @app.get("/healthz")
+    def healthz() -> JSONResponse:
+        """Salud para monitores externos (curl, Uptime Kuma), sin autenticación.
+
+        Barato: no consulta el firewall en caliente (informa con la edad del
+        último sync) y no expone IPs, nombres ni configuración: solo estados,
+        edades en segundos y los flags de los plugins. 503 si la BD falla o el
+        mantenimiento lleva demasiado sin correr.
+        """
+
+        now = datetime.now(timezone.utc)
+
+        database_status = "ok"
+        try:
+            with app.state.database.connect() as conn:
+                conn.execute("SELECT 1").fetchone()
+        except Exception:
+            logger.exception("healthz: la base de datos no responde")
+            database_status = "error"
+
+        interval = _maintenance_interval_seconds()
+        max_age = _env_positive_number(
+            "MIMOSA_HEALTHZ_MAINTENANCE_MAX_AGE_SECONDS", float(interval * 5)
+        )
+        task = getattr(app.state, "block_maintenance_task", None)
+        task_alive = task is not None and not task.done()
+        last_run = getattr(app.state, "block_maintenance_last_run", None)
+        # Antes de la primera pasada se cuenta desde el arranque, para no
+        # devolver 503 durante el propio arranque del servicio.
+        baseline = last_run or getattr(app.state, "started_at", None)
+        maintenance_age = (now - baseline).total_seconds() if baseline else None
+        if not task_alive:
+            maintenance_status = "dead"
+        elif maintenance_age is not None and maintenance_age > max_age:
+            maintenance_status = "stale"
+        else:
+            maintenance_status = "ok"
+
+        last_sync = block_manager.last_sync_at
+        sync_age = (now - last_sync).total_seconds() if last_sync else None
+        sync_stale_after = block_manager.sync_interval_seconds * 2 + interval
+        if sync_age is None:
+            sync_status = "never"
+        elif sync_age > sync_stale_after:
+            sync_status = "stale"
+        else:
+            sync_status = "ok"
+
+        plugins: Optional[Dict[str, bool]] = None
+        if database_status == "ok":
+            try:
+                plugins = {
+                    "proxytrap": plugin_store.get_proxytrap().enabled,
+                    "portdetector": plugin_store.get_port_detector().enabled,
+                    "mimosanpm": plugin_store.get_mimosanpm().enabled,
+                }
+            except Exception:
+                logger.exception("healthz: no se pudo leer el estado de plugins")
+
+        healthy = database_status == "ok" and maintenance_status == "ok"
+        return JSONResponse(
+            status_code=200 if healthy else 503,
+            content={
+                "status": "ok" if healthy else "degraded",
+                "components": {
+                    "database": {"status": database_status},
+                    "maintenance": {
+                        "status": maintenance_status,
+                        "task_alive": task_alive,
+                        "last_run_age_seconds": (
+                            int(maintenance_age) if maintenance_age is not None else None
+                        ),
+                    },
+                    "firewall_sync": {
+                        "status": sync_status,
+                        "last_sync_age_seconds": (
+                            int(sync_age) if sync_age is not None else None
+                        ),
+                    },
+                    "plugins": plugins,
+                },
+            },
+        )
+
     @app.get("/api/dashboard/health")
     def dashboard_health() -> Dict[str, object]:
         firewalls = []
@@ -3588,6 +3679,7 @@ def create_app(
     @app.on_event("startup")
     async def startup_event():
         """Inicia los servicios en segundo plano."""
+        app.state.started_at = datetime.now(timezone.utc)
         app.state.block_maintenance_task = asyncio.create_task(_block_maintenance_loop())
         _start_unblock_server()
         try:

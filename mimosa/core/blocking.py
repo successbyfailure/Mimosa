@@ -686,6 +686,12 @@ class BlockManager:
         self._load_state()
 
     # Sincronización con firewall --------------------------------------------------
+    @property
+    def last_sync_at(self) -> Optional[datetime]:
+        """Momento (UTC) de la última sincronización completada con el firewall."""
+
+        return self._last_sync
+
     def sync_with_firewall(self, gateway: "FirewallGateway", *, force: bool = False) -> Dict[str, List[str]]:
         """Sincroniza la base de datos con las entradas reales del firewall."""
 
