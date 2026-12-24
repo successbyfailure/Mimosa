@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.15.2
+- **Bloqueos**: una IP propia o en lista blanca nunca se bloquea; la ofensa queda registrada y se avisa en el log (como mucho cada 10 min por IP). Las entradas de dominio de la lista blanca se resuelven a sus IPs (caché de 5 min) y quedan protegidas también loopback, `MIMOSA_IP` y los proxies de `MIMOSA_TRUSTED_PROXIES`.
+- **Bloqueos**: la sincronización levanta los bloqueos automáticos que ya existan sobre IPs protegidas; si la comprobación falla, ni añade ni retira la IP del firewall.
+- **API**: añadir una IP protegida a la blacklist del firewall devuelve 400.
+
 ## 1.15.1
 - **Arquitectura**: la persistencia de `BlockManager` y `OffenseStore` pasa a `BlockRepository` y `OffenseRepository` (`mimosa/core/repositories/`), con tests propios y sin cambios de comportamiento ni de esquema. Queda pendiente `OffenseRuleStore`.
 
