@@ -89,5 +89,5 @@ siguiente: 12
   - porque: La IP a la que resuelve mksmad.org acumula 8 bloqueos (el último, por conexiones a tcp/5432), aunque ese dominio está en la lista blanca.
   - comprobar: La IP a la que resuelve un dominio de la lista blanca no genera bloqueos, con test; identificado el origen de las conexiones a 5432
   - zona: mimosa/core/offenses.py, mimosa/core/blocking.py
-  - nota: Causa vista en el código: is_whitelisted() (mimosa/core/offenses.py) ignora las entradas que no son IP/CIDR, así que los dominios de la lista blanca no evitan ofensas ni bloqueos; comprobado en producción (devuelve False para esa IP). Queda por averiguar qué equipo se conecta a la trampa 5432 con la IP pública. Bloqueo actual activo hasta el 25-12 17:09 UTC; no se ha tocado.
+  - nota: Arreglado en la 1.15.2 (0d717dc, ade4062), desplegada el 24-12: los dominios de la lista blanca se resuelven a IPs y una IP protegida registra ofensa pero no se bloquea; el primer sync levantó el bloqueo activo de la IP pública. Origen visto en los estados de pfSense: 10.0.8.65 (fulcrum.mksmad.org) conecta a la IP pública en tcp/5432 (visto a las 06:52:38 del 24-12). Falta localizar el proceso concreto; lo investiga el usuario.
   - actualizada: 2026-12-24

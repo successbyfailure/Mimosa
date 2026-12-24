@@ -26,6 +26,7 @@ vigentes. Léelo al empezar una tarea; abre una entrada sólo si te hace falta.
 ## Firewalls (`firewalls`)
 
 - firewalls#1 [aprendizaje] La API REST v2 de pfSense lee los parámetros de control (apply) del body, no de la query string
+- firewalls#2 [aprendizaje] La protección de una IP tiene tres estados: un error al comprobarla no la bloquea ni la desbloquea
 
 ## Interfaz web (`ui`)
 
