@@ -8,21 +8,28 @@ siguiente: 9
 ---
 
 - [ ] #1 Limitar la frecuencia de peticiones para frenar la fuerza bruta
+  - estado: lista
+  - complejidad: media
   - porque: El login y la API aceptan intentos ilimitados; era lo que quedaba vivo de la fase 1 del roadmap junto al HTTPS
-  - zona: mimosa/web
+  - comprobar: Test: tras 5 intentos fallidos de login desde la misma IP responde 429 y, pasada la ventana, vuelve a aceptar; un login correcto no se ve afectado; suite entera en verde
+  - zona: mimosa/web/app.py, mimosa/web/auth.py, tests
   - ref: PROXIMOS_PASOS.md
-  - actualizada: 2026-12-23
-- [ ] #2 Forzar HTTPS y cabeceras de seguridad desde la propia aplicación
-  - estado: borrador
+  - actualizada: 2026-12-24
+- [x] #2 Forzar HTTPS y cabeceras de seguridad desde la propia aplicación
+  - estado: descartada
   - porque: La UI pública ya va por HTTPS en el proxy; esto protegería también a quien la exponga sin proxy (HSTS, redirección, cabeceras)
   - zona: mimosa/web
+  - nota: Descartada por el usuario el 24-12-2026: la UI pública ya va por HTTPS detrás del proxy y no se prevé exponerla sin él.
   - ref: PROXIMOS_PASOS.md
-  - actualizada: 2026-12-23
+  - actualizada: 2026-12-24
 - [ ] #3 Reponer o retirar la auditoría de seguridad que la documentación promete
+  - estado: lista
   - complejidad: baja
   - porque: La guía de contribución y el índice de documentación enlazan una auditoría que ya no está en el repo
+  - comprobar: grep de SECURITY_REVIEW en el repo no devuelve referencias rotas; AGENTS.md y DOCUMENTATION.md quedan coherentes y sus enlaces resuelven
   - zona: AGENTS.md, DOCUMENTATION.md
-  - actualizada: 2026-12-23
+  - nota: Verificado el 24-12-2026: SECURITY_REVIEW.md no existe; lo citan AGENTS.md:61 y DOCUMENTATION.md (6 referencias). Decidido al preparar la ficha: retirar las referencias; el estado real de seguridad vive en docs/knowledge/seguridad.md y la línea de tareas de seguridad. Si se quiere una auditoría nueva, es otra tarea.
+  - actualizada: 2026-12-24
 
 ## #4 Arreglos graves de la revisión Fable (dic-2026)
 - porque: La revisión encontró 4 graves que permiten volver Mimosa contra su dueño (bloqueo de terceros por spoofing) y regalan las llaves del pfSense a cualquier usuario.
