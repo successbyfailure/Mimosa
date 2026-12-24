@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.15.0
+- **Seguridad**: limitador de intentos fallidos por IP en el login y en los endpoints por token (MimosaNPM, Home Assistant): 429 con `Retry-After` tras 5 fallos en 60 s, castigo de 300 s (`MIMOSA_RATE_LIMIT_MAX_FAILURES`/`_WINDOW_SECONDS`/`_PENALTY_SECONDS`).
+- **Observabilidad**: nuevo `GET /healthz` público para monitores externos (BD, mantenimiento, edad del último sync, plugins; 503 si la BD falla o el mantenimiento se para), sin tocar el firewall en caliente.
+- **Observabilidad**: nuevo `GET /metrics` en formato Prometheus (ofensas por plugin, bloqueos activos, estado/edad/latencia del sync, tamaño de la BD) con dashboard de Grafana listo para importar en `docs/grafana-dashboard-mimosa.json`. Dependencia nueva: `prometheus-client`.
+- **Observabilidad**: logs JSON opt-in con `MIMOSA_LOG_JSON=1` (timestamp, nivel, logger, mensaje, excepción) e id de petición propagado y devuelto en `X-Request-ID`; sin la variable, el formato de siempre.
+- **UI**: retiradas las plantillas Jinja de la interfaz antigua (4.700 líneas muertas) y la dependencia `jinja2`; solo se sirve la SPA.
+- **Docs**: retiradas las referencias al inexistente SECURITY_REVIEW.md; el estado de seguridad vive en `docs/knowledge/seguridad.md`.
+
 ## 1.14.0
 - **Operación**: purga diaria automática de ofensas más antiguas que la retención (`MIMOSA_OFFENSE_RETENTION_DAYS`, 90 días por defecto), por lotes y fuera de la ruta web. Las IPs con `MIMOSA_PURGE_EXEMPT_MIN_BLOCKS` o más bloqueos acumulados (4 por defecto, como la regla «Sospechosos habituales») quedan exentas: los atacantes habituales no se purgan.
 - **Bloqueos**: las lecturas de bloqueos e historial toman el lock (instantáneas); la sincronización con el firewall ya no aborta con «dictionary changed size during iteration», causa probable de la deriva BD↔alias.
