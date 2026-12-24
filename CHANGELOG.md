@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.15.1
+- **Arquitectura**: la persistencia de `BlockManager` y `OffenseStore` pasa a `BlockRepository` y `OffenseRepository` (`mimosa/core/repositories/`), con tests propios y sin cambios de comportamiento ni de esquema. Queda pendiente `OffenseRuleStore`.
+
 ## 1.15.0
 - **Seguridad**: limitador de intentos fallidos por IP en el login y en los endpoints por token (MimosaNPM, Home Assistant): 429 con `Retry-After` tras 5 fallos en 60 s, castigo de 300 s (`MIMOSA_RATE_LIMIT_MAX_FAILURES`/`_WINDOW_SECONDS`/`_PENALTY_SECONDS`).
 - **Observabilidad**: nuevo `GET /healthz` público para monitores externos (BD, mantenimiento, edad del último sync, plugins; 503 si la BD falla o el mantenimiento se para), sin tocar el firewall en caliente.
