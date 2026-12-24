@@ -222,8 +222,11 @@ class BlockManager:
     def _load_state(self) -> None:
         """Recupera el estado de bloqueos desde disco."""
 
-        self._blocks.clear()
-        self._history.clear()
+        # Se construye el estado en locales y se publica bajo el lock de una
+        # pieza: mutar self._blocks in situ rompería a los lectores
+        # concurrentes (reset() puede llegar con la web en marcha).
+        new_blocks: Dict[str, BlockEntry] = {}
+        new_history: List[BlockEntry] = []
         now = datetime.now(timezone.utc)
         stale_entries: List[BlockEntry] = []
         seen_active_ips: set[str] = set()
@@ -246,10 +249,13 @@ class BlockManager:
                     entry.removed_at = entry.expires_at if is_expired and entry.expires_at else now
                 if entry.id is not None:
                     stale_entries.append(entry)
-            self._history.append(entry)
+            new_history.append(entry)
             if entry.active:
-                self._blocks[entry.ip] = entry
+                new_blocks[entry.ip] = entry
                 seen_active_ips.add(entry.ip)
+        with self._lock:
+            self._blocks = new_blocks
+            self._history = new_history
         if stale_entries:
             updates = [
                 ((entry.removed_at or now).isoformat(), entry.id)
@@ -471,7 +477,9 @@ class BlockManager:
     def history(self) -> List[BlockEntry]:
         """Devuelve el historial completo de bloqueos (incluidos expirados)."""
 
-        return sorted(self._history, key=lambda entry: entry.created_at, reverse=True)
+        with self._lock:
+            snapshot = list(self._history)
+        return sorted(snapshot, key=lambda entry: entry.created_at, reverse=True)
 
     def latest(self) -> Optional[BlockEntry]:
         """Devuelve el último bloqueo registrado."""
@@ -491,7 +499,9 @@ class BlockManager:
         return self._deserialize_row(row)
 
     def history_for_ip(self, ip: str) -> List[BlockEntry]:
-        return [entry for entry in self._history if entry.ip == ip]
+        with self._lock:
+            snapshot = list(self._history)
+        return [entry for entry in snapshot if entry.ip == ip]
 
     def count_for_ip(self, ip: str) -> int:
         """Número total de bloqueos registrados para una IP."""
@@ -501,7 +511,9 @@ class BlockManager:
     def count_for_ip_month(self, ip: str) -> int:
         """Número de bloqueos del último mes para una IP."""
         cutoff = datetime.now(timezone.utc) - timedelta(days=30)
-        return len([e for e in self._history if e.ip == ip and _normalize_datetime(e.created_at) >= cutoff])
+        with self._lock:
+            snapshot = list(self._history)
+        return len([e for e in snapshot if e.ip == ip and _normalize_datetime(e.created_at) >= cutoff])
 
     def reset_monthly_blocks(self, ip: str) -> None:
         """Pone a cero el contador mensual de bloqueos para una IP (usado al desbloquear manualmente)."""
@@ -546,7 +558,8 @@ class BlockManager:
     def count_all(self) -> int:
         """Número total de bloqueos registrados."""
 
-        return len(self._history)
+        with self._lock:
+            return len(self._history)
 
     def count_since_id(self, last_id: int) -> int:
         """Cuenta bloqueos con id mayor al especificado."""
@@ -564,8 +577,10 @@ class BlockManager:
         """Cuenta bloqueos creados a partir de un instante dado."""
 
         since_normalized = _normalize_datetime(since)
+        with self._lock:
+            snapshot = list(self._history)
         return len([
-            entry for entry in self._history
+            entry for entry in snapshot
             if _normalize_datetime(entry.created_at) >= since_normalized
         ])
 
@@ -595,8 +610,11 @@ class BlockManager:
     def recent_activity(self, limit: int = 20) -> List[Dict[str, object]]:
         """Historial combinado de altas y bajas de bloqueos."""
 
+        with self._lock:
+            snapshot = list(self._history)
+
         events: List[Dict[str, object]] = []
-        for entry in self._history:
+        for entry in snapshot:
             events.append(
                 {
                     "ip": entry.ip,
@@ -636,8 +654,10 @@ class BlockManager:
             raise ValueError(f"Bucket desconocido: {bucket}")
 
         pattern = format_map[bucket]
+        with self._lock:
+            snapshot = list(self._history)
         grouped: Dict[str, int] = {}
-        for entry in self._history:
+        for entry in snapshot:
             created_at_normalized = _normalize_datetime(entry.created_at)
             if created_at_normalized < cutoff:
                 continue
@@ -674,9 +694,13 @@ class BlockManager:
             return {"added": [], "removed": []}
 
         expired = self.purge_expired()
-        desired_ips = {
-            ip for ip in self._blocks.keys() if self.should_sync(ip)
-        }
+        # Instantánea bajo el lock: iterar self._blocks en vivo rompe con
+        # «dictionary changed size during iteration» si una petición web
+        # añade o quita bloqueos a la vez. should_sync() toma el lock (no
+        # reentrante), así que debe evaluarse fuera de él.
+        with self._lock:
+            blocks_snapshot = dict(self._blocks)
+        desired_ips = {ip for ip in blocks_snapshot if self.should_sync(ip)}
         firewall_entries = set(gateway.list_blocks())
 
         added: List[str] = []
@@ -684,7 +708,7 @@ class BlockManager:
 
         # Añadir los que faltan
         for ip in sorted(desired_ips - firewall_entries):
-            entry = self._blocks.get(ip)
+            entry = blocks_snapshot.get(ip)
             remaining_minutes: Optional[int] = None
             if entry and entry.expires_at:
                 delta = entry.expires_at - now
