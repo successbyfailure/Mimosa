@@ -48,6 +48,7 @@ from mimosa.core.repositories.offense_repository import (
 
 # Importar clasificador de IPs
 from mimosa.core.ip_classification import IpClassifier
+from mimosa.core.protection import DnsWhitelistCache
 
 # Re-export para backward compatibility (TODO: Remover en 2.0.0)
 __all__ = ["OffenseRecord", "IpProfile", "WhitelistEntry", "OffenseStore"]
@@ -76,6 +77,9 @@ class OffenseStore:
             connection_factory=lambda: self._connection(),
             metadata_provider=lambda ip: self._enrich_ip(ip),
         )
+        # Caché TTL para las entradas de whitelist que son dominios; su IP
+        # puede ser dinámica, así que la resolución caduca a los 5 minutos.
+        self._dns_cache = DnsWhitelistCache()
 
     def _connection(self):
         return self._db.connect()
@@ -544,6 +548,7 @@ class OffenseStore:
 
         created_at = datetime.now(timezone.utc)
         entry_id = self._repository.add_whitelist(cidr, note, created_at=created_at)
+        self._dns_cache.invalidate()
         return WhitelistEntry(id=entry_id, cidr=cidr, note=note, created_at=created_at)
 
     def list_whitelist(self) -> List[WhitelistEntry]:
@@ -553,9 +558,15 @@ class OffenseStore:
 
     def delete_whitelist(self, entry_id: int) -> None:
         self._repository.delete_whitelist(entry_id)
+        self._dns_cache.invalidate()
 
     def is_whitelisted(self, ip: str) -> bool:
-        """Comprueba si una IP pertenece a alguna entrada de whitelist."""
+        """Comprueba si una IP pertenece a alguna entrada de whitelist.
+
+        Las entradas que no son IP/CIDR se tratan como dominios y se
+        comparan contra las direcciones a las que resuelven (con caché TTL,
+        ver :class:`DnsWhitelistCache`).
+        """
 
         try:
             address = ipaddress.ip_address(ip)
@@ -563,9 +574,16 @@ class OffenseStore:
             return False
 
         for entry in self.list_whitelist():
+            value = (entry.cidr or "").strip()
+            if not value:
+                continue
             try:
-                network = ipaddress.ip_network(entry.cidr, strict=False)
+                network = ipaddress.ip_network(value, strict=False)
             except ValueError:
+                # Entrada de dominio: coincide si la IP es una de las
+                # direcciones a las que resuelve.
+                if address in self._dns_cache.addresses_for(value):
+                    return True
                 continue
             if address in network:
                 return True

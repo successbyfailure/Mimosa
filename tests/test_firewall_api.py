@@ -168,6 +168,22 @@ class FirewallApiTests(unittest.TestCase):
         delete_blacklist(FakeAdminRequest(), config_id, "203.0.113.40")
         self.assertEqual(list_blacklist(config_id)["items"], [])
 
+    def test_blacklist_rejects_protected_ip(self) -> None:
+        """operacion#11: una IP protegida (aquí loopback) no puede añadirse
+        a la blacklist del firewall."""
+        created = self._create_firewall(self._stub_payload())
+        config_id = created["id"]
+
+        add_blacklist = _get_endpoint(self.app, "/api/firewalls/{config_id}/blacklist", "POST")
+        list_blacklist = _get_endpoint(self.app, "/api/firewalls/{config_id}/blacklist", "GET")
+
+        with self.assertRaises(HTTPException) as ctx:
+            add_blacklist(
+                FakeAdminRequest(), config_id, BlacklistInput(ip="127.0.0.1", reason="error")
+            )
+        self.assertEqual(ctx.exception.status_code, 400)
+        self.assertEqual(list_blacklist(config_id)["items"], [])
+
     def test_rule_endpoints_allow_add_and_delete(self) -> None:
         list_rules = _get_endpoint(self.app, "/api/rules", "GET")
         create_rule = _get_endpoint(self.app, "/api/rules", "POST")

@@ -73,7 +73,10 @@ def test_rule_thresholds_consider_counts(tmp_path):
     assert firewall.list_blocks() == [event.source_ip]
 
 
-def test_whitelisted_ips_are_not_sent_to_firewall(tmp_path):
+def test_whitelisted_ips_are_not_blocked(tmp_path):
+    """operacion#11: una IP en whitelist registra la ofensa pero no genera
+    bloqueo, ni local ni en el firewall."""
+
     store, block_manager, firewall = _setup(tmp_path)
     store.add_whitelist("203.0.113.0/24")
     manager = RuleManager(store, block_manager, firewall)
@@ -89,9 +92,10 @@ def test_whitelisted_ips_are_not_sent_to_firewall(tmp_path):
 
     entry = manager.process_offense(event)
 
-    assert entry is not None
+    assert entry is None
+    assert store.count_by_ip(event.source_ip) == 1
     assert firewall.list_blocks() == []
-    assert any(b.ip == event.source_ip for b in block_manager.list())
+    assert block_manager.list() == []
 
 
 def test_unblock_removes_from_firewall(tmp_path):

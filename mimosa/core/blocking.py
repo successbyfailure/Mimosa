@@ -25,6 +25,7 @@ from mimosa.core.storage import ensure_database
 
 # Importar modelo de dominio desde nueva ubicación
 from mimosa.core.domain.block import BlockEntry  # noqa: F401
+from mimosa.core.protection import is_infrastructure_ip
 from mimosa.core.repositories.block_repository import BlockRepository
 
 logger = logging.getLogger(__name__)
@@ -76,7 +77,7 @@ class BlockManager:
         self._blocks: Dict[str, BlockEntry] = {}
         self._history: List[BlockEntry] = []
         self._last_sync: Optional[datetime] = None
-        self._should_sync = lambda ip: True
+        self._whitelist_checker: Callable[[str], bool] | None = None
         self._lock = threading.Lock()  # Protección para acceso concurrente
         if whitelist_checker:
             self.set_whitelist_checker(whitelist_checker)
@@ -456,12 +457,42 @@ class BlockManager:
         expired = self.purge_expired()
         # Instantánea bajo el lock: iterar self._blocks en vivo rompe con
         # «dictionary changed size during iteration» si una petición web
-        # añade o quita bloqueos a la vez. should_sync() toma el lock (no
-        # reentrante), así que debe evaluarse fuera de él.
+        # añade o quita bloqueos a la vez. protection_status() implica BD o
+        # DNS y el lock no es reentrante, así que se evalúa fuera de él.
         with self._lock:
             blocks_snapshot = dict(self._blocks)
-        desired_ips = {ip for ip in blocks_snapshot if self.should_sync(ip)}
+
+        desired_ips: set[str] = set()
+        unknown_ips: set[str] = set()
+        lifted: List[BlockEntry] = []
+        for ip, entry in blocks_snapshot.items():
+            if not entry.sync_with_firewall:
+                continue
+            status = self.protection_status(ip)
+            if status is None:
+                # Fail-safe doble: la IP ni se añade al firewall ni se retira
+                # de él, y el bloqueo local se conserva tal cual.
+                unknown_ips.add(ip)
+            elif status:
+                if (entry.source or "").startswith("rule:"):
+                    lifted.append(entry)
+            else:
+                desired_ips.add(ip)
+
         firewall_entries = set(gateway.list_blocks())
+
+        # Un bloqueo automático sobre una IP protegida se levanta: inactivo
+        # en BD y memoria; del alias lo quita el barrido de huérfanos de más
+        # abajo. Los bloqueos manuales no se levantan solos.
+        for entry in lifted:
+            logger.warning(
+                "Levantado el bloqueo automático de la IP protegida %s "
+                "(fuente: %s, razón: %s)",
+                entry.ip,
+                entry.source,
+                entry.reason,
+            )
+            self.remove(entry.ip)
 
         added: List[str] = []
         removed: List[str] = []
@@ -478,8 +509,9 @@ class BlockManager:
             if entry:
                 entry.synced_at = now
 
-        # Eliminar caducados o huérfanos
-        for ip in sorted(firewall_entries - desired_ips):
+        # Eliminar caducados o huérfanos (menos los que no se pudieron
+        # comprobar: un error de whitelist no debe levantar ningún bloqueo)
+        for ip in sorted(firewall_entries - desired_ips - unknown_ips):
             gateway.unblock_ip(ip)
             removed.append(ip)
 
@@ -501,7 +533,29 @@ class BlockManager:
         }
 
     def set_whitelist_checker(self, checker: Callable[[str], bool]) -> None:
-        self._should_sync = lambda ip: not checker(ip)
+        self._whitelist_checker = checker
+
+    def protection_status(self, ip: str) -> Optional[bool]:
+        """Tri-estado de protección de una IP.
+
+        ``True``: protegida (infraestructura propia o whitelist); nunca debe
+        llegar al firewall. ``False``: no protegida. ``None``: la comprobación
+        falló; fail-safe: no enviarla al firewall, pero tampoco levantar un
+        bloqueo existente (podría ser un atacante real).
+
+        No debe llamarse con ``self._lock`` tomado: la whitelist puede
+        implicar BD o DNS (cacheado).
+        """
+
+        try:
+            if is_infrastructure_ip(ip):
+                return True
+            if self._whitelist_checker is not None and self._whitelist_checker(ip):
+                return True
+            return False
+        except Exception as exc:
+            logger.error(f"Error verificando protección de {ip}: {exc}")
+            return None
 
     def should_sync(self, ip: str) -> bool:
         with self._lock:
@@ -509,12 +563,8 @@ class BlockManager:
             if entry and not entry.sync_with_firewall:
                 return False
 
-        try:
-            return bool(self._should_sync(ip))
-        except Exception as exc:
-            # Fail-safe: si la whitelist falla, NO sincronizar por seguridad
-            logger.error(f"Error verificando whitelist para {ip}: {exc}")
-            return False
+        # Fail-safe: si la comprobación falla (None), NO sincronizar
+        return self.protection_status(ip) is False
 
     def update_settings(self, *, default_duration_minutes: Optional[int] = None, sync_interval_seconds: Optional[int] = None, ip_forget_days: Optional[int] = None) -> None:
         if default_duration_minutes is not None:

@@ -3520,6 +3520,14 @@ def create_app(
     ) -> Dict[str, object]:
         _require_admin(request)
         _, gateway = _get_firewall(config_id)
+        if block_manager.protection_status(payload.ip) is True:
+            raise HTTPException(
+                status_code=400,
+                detail=(
+                    "IP protegida (whitelist o infraestructura propia): "
+                    "no se envía al firewall"
+                ),
+            )
         try:
             gateway.ensure_ready()
             gateway.add_to_blacklist(payload.ip, payload.reason or "")

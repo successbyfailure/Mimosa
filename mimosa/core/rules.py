@@ -9,9 +9,11 @@ Ver MIGRATION_PLAN.md para detalles completos.
 """
 from __future__ import annotations
 
+import logging
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import Dict, Iterable, List, Optional
 
 
 from mimosa.core.database import DEFAULT_DB_PATH, get_database, insert_returning_id
@@ -25,6 +27,30 @@ from mimosa.core.domain.rule import OffenseEvent, OffenseRule  # noqa: F401
 
 # Re-export para backward compatibility (TODO: Remover en 2.0.0)
 __all__ = ["OffenseEvent", "OffenseRule", "OffenseRuleStore", "RuleManager"]
+
+logger = logging.getLogger(__name__)
+
+# Rate-limit del aviso por ofensa de IP protegida. Vive a nivel de módulo
+# porque RuleManager se construye por petición; sin estado compartido, con
+# ~100k ofensas/día una IP protegida ruidosa inundaría el log.
+PROTECTED_WARN_INTERVAL = timedelta(minutes=10)
+_protected_warned_at: Dict[str, datetime] = {}
+_protected_warned_lock = threading.Lock()
+
+
+def _should_warn_protected(ip: str, now: datetime) -> bool:
+    with _protected_warned_lock:
+        last = _protected_warned_at.get(ip)
+        if last is not None and now - last < PROTECTED_WARN_INTERVAL:
+            return False
+        # Poda defensiva: solo entran IPs protegidas, pero que un fallo de
+        # configuración no convierta esto en una fuga de memoria.
+        if len(_protected_warned_at) > 1024:
+            cutoff = now - PROTECTED_WARN_INTERVAL
+            for key in [k for k, v in _protected_warned_at.items() if v < cutoff]:
+                del _protected_warned_at[key]
+        _protected_warned_at[ip] = now
+        return True
 
 
 # Nota: La clase OffenseRule original incluía métodos de lógica.
@@ -231,12 +257,27 @@ class RuleManager:
 
         self.block_manager.purge_expired(firewall_gateway=self.firewall_gateway)
 
+        # Una IP protegida (whitelist o infraestructura propia) nunca genera
+        # bloqueo; la ofensa ya quedó registrada por el llamante.
+        protection = self.block_manager.protection_status(event.source_ip)
+        if protection:
+            if _should_warn_protected(event.source_ip, datetime.now(timezone.utc)):
+                logger.warning(
+                    "Ofensa de IP protegida %s registrada sin bloqueo "
+                    "(plugin=%s, evento=%s)",
+                    event.source_ip,
+                    event.plugin,
+                    event.event_id,
+                )
+            return None
+
         # Usar método público en vez de acceso directo a _blocks
         existing_block = self.block_manager.get_active_block(event.source_ip)
         if existing_block:
             return existing_block
 
-        sync_with_firewall = self.block_manager.should_sync(event.source_ip)
+        # Con la comprobación fallida (None) el bloqueo se crea solo en BD
+        sync_with_firewall = protection is False
 
         now = datetime.now(timezone.utc)
         last_hour = now - timedelta(hours=1)
