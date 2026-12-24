@@ -4,7 +4,7 @@ objetivo: Que el servicio real siga sano: base de datos contenida y bloqueos coh
 prioridad: P0
 estado: activa
 creada: 2026-12-23
-siguiente: 11
+siguiente: 12
 ---
 
 - [x] #1 Dejar de resucitar bloqueos caducados o duplicados al reiniciar
@@ -83,4 +83,11 @@ siguiente: 11
   - zona: mimosa/core/blocking.py, mimosa/web/app.py, tests
   - nota: Hallazgo del coder de observabilidad#2 (24-12-2026), apuntado en knowledge operacion#4: en tests era una carrera con el mantenimiento del arranque; en producción implica que bloquear a mano una IP que nunca generó ofensas puede deshacerse solo. Aprobar esto implica decidir el criterio: tratar NULL como «ahora» (conservador) o excluir del olvido las IPs con bloqueo activo.
   - ref: docs/knowledge/operacion.md
+  - actualizada: 2026-12-24
+- [ ] #11 Que la IP pública propia no acabe bloqueada por las trampas
+  - estado: borrador
+  - porque: La IP a la que resuelve mksmad.org acumula 8 bloqueos (el último, por conexiones a tcp/5432), aunque ese dominio está en la lista blanca.
+  - comprobar: La IP a la que resuelve un dominio de la lista blanca no genera bloqueos, con test; identificado el origen de las conexiones a 5432
+  - zona: mimosa/core/offenses.py, mimosa/core/blocking.py
+  - nota: Causa vista en el código: is_whitelisted() (mimosa/core/offenses.py) ignora las entradas que no son IP/CIDR, así que los dominios de la lista blanca no evitan ofensas ni bloqueos; comprobado en producción (devuelve False para esa IP). Queda por averiguar qué equipo se conecta a la trampa 5432 con la IP pública. Bloqueo actual activo hasta el 25-12 17:09 UTC; no se ha tocado.
   - actualizada: 2026-12-24
