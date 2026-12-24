@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.14.0
+- **Operación**: purga diaria automática de ofensas más antiguas que la retención (`MIMOSA_OFFENSE_RETENTION_DAYS`, 90 días por defecto), por lotes y fuera de la ruta web. Las IPs con `MIMOSA_PURGE_EXEMPT_MIN_BLOCKS` o más bloqueos acumulados (4 por defecto, como la regla «Sospechosos habituales») quedan exentas: los atacantes habituales no se purgan.
+- **Bloqueos**: las lecturas de bloqueos e historial toman el lock (instantáneas); la sincronización con el firewall ya no aborta con «dictionary changed size during iteration», causa probable de la deriva BD↔alias.
+
 ## 1.13.1
 - **Bloqueos**: al reiniciar ya no se recargan como activos bloqueos caducados o duplicados, y la limpieza persiste `removed_at` correcto por entrada.
 - **pfSense**: `apply` viaja en el body JSON del alias (la API v2 no admite query params con body JSON); el cambio ya no queda «pendiente de aplicar».
