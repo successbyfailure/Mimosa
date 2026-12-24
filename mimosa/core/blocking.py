@@ -2,7 +2,7 @@
 
 ARQUITECTURA: Este módulo está en migración a Clean Architecture.
 - Modelos de dominio → mimosa.core.domain.block
-- Repository (en desarrollo) → mimosa.core.repositories.block_repository
+- Repository → mimosa.core.repositories.block_repository
 - Service (futuro) → mimosa.core.services.blocking_service
 
 Ver MIGRATION_PLAN.md para detalles completos.
@@ -20,12 +20,12 @@ from mimosa.core.database import (
     DEFAULT_DB_PATH,
     DatabaseError,
     get_database,
-    insert_returning_id,
 )
 from mimosa.core.storage import ensure_database
 
 # Importar modelo de dominio desde nueva ubicación
 from mimosa.core.domain.block import BlockEntry  # noqa: F401
+from mimosa.core.repositories.block_repository import BlockRepository
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +65,11 @@ class BlockManager:
     ) -> None:
         self.db_path = ensure_database(db_path)
         self._db = get_database(db_path=self.db_path)
+        # El repositorio comparte el punto único de conexión (_connection)
+        # para que la transaccionalidad y los parches de tests sigan aplicando.
+        self._repository = BlockRepository(
+            self.db_path, connection_factory=lambda: self._connection()
+        )
         self.default_duration_minutes = default_duration_minutes
         self.sync_interval_seconds = sync_interval_seconds
         self.ip_forget_days: int = 180
@@ -81,143 +86,6 @@ class BlockManager:
     def _connection(self):
         return self._db.connect()
 
-    def _touch_ip_profile(self, conn, ip: str, *, seen_at: datetime) -> None:
-        seen_at_iso = seen_at.isoformat()
-        updated = conn.execute(
-            """
-            UPDATE ip_profiles
-            SET last_seen = ?,
-                last_block_at = CASE
-                    WHEN last_block_at IS NULL OR last_block_at < ? THEN ?
-                    ELSE last_block_at
-                END,
-                blocks_count = COALESCE(blocks_count, 0) + 1,
-                blocks_count_month = COALESCE(blocks_count_month, 0) + 1
-            WHERE ip = ?;
-            """,
-            (
-                seen_at_iso,
-                seen_at_iso,
-                seen_at_iso,
-                ip,
-            ),
-        ).rowcount
-        if updated:
-            return
-        try:
-            conn.execute(
-                """
-                INSERT INTO ip_profiles (
-                    ip, geo, whois, reverse_dns, first_seen, last_seen, enriched_at,
-                    ip_type, ip_type_confidence, ip_type_source, ip_type_provider,
-                    isp, org, asn, is_proxy, is_mobile, is_hosting, offenses_count,
-                    blocks_count, blocks_count_month, last_offense_at, last_block_at, country_code,
-                    risk_score, labels, enriched_source
-                )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-                """,
-                (
-                    ip,
-                    None,
-                    None,
-                    None,
-                    seen_at_iso,
-                    seen_at_iso,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    None,
-                    0,
-                    0,
-                    0,
-                    0,
-                    1,
-                    1,
-                    None,
-                    seen_at_iso,
-                    None,
-                    None,
-                    None,
-                    None,
-                ),
-            )
-        except DatabaseError as exc:
-            error_text = str(exc).lower()
-            if "unique" not in error_text and "duplicate key" not in error_text:
-                raise
-            conn.execute(
-                """
-                UPDATE ip_profiles
-                SET last_seen = ?,
-                    last_block_at = CASE
-                        WHEN last_block_at IS NULL OR last_block_at < ? THEN ?
-                        ELSE last_block_at
-                    END,
-                    blocks_count = COALESCE(blocks_count, 0) + 1,
-                    blocks_count_month = COALESCE(blocks_count_month, 0) + 1
-                WHERE ip = ?;
-                """,
-                (
-                    seen_at_iso,
-                    seen_at_iso,
-                    seen_at_iso,
-                    ip,
-                ),
-            )
-
-    def _deserialize_row(self, row: tuple) -> BlockEntry:
-        created_at = datetime.fromisoformat(row[4])
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-
-        expires_at = None
-        if row[5]:
-            expires_at = datetime.fromisoformat(row[5])
-            if expires_at.tzinfo is None:
-                expires_at = expires_at.replace(tzinfo=timezone.utc)
-
-        synced_at = None
-        if row[7]:
-            synced_at = datetime.fromisoformat(row[7])
-            if synced_at.tzinfo is None:
-                synced_at = synced_at.replace(tzinfo=timezone.utc)
-
-        removed_at = None
-        if row[8]:
-            removed_at = datetime.fromisoformat(row[8])
-            if removed_at.tzinfo is None:
-                removed_at = removed_at.replace(tzinfo=timezone.utc)
-
-        acknowledged_at = None
-        if len(row) > 14 and row[14]:
-            acknowledged_at = datetime.fromisoformat(row[14])
-            if acknowledged_at.tzinfo is None:
-                acknowledged_at = acknowledged_at.replace(tzinfo=timezone.utc)
-
-        return BlockEntry(
-            id=row[0],
-            ip=row[1],
-            reason=row[2],
-            source=row[3],
-            created_at=created_at,
-            expires_at=expires_at,
-            active=bool(row[6]),
-            synced_at=synced_at,
-            removed_at=removed_at,
-            sync_with_firewall=bool(row[9]) if len(row) > 9 else True,
-            trigger_offense_id=row[10] if len(row) > 10 else None,
-            rule_id=row[11] if len(row) > 11 else None,
-            firewall_id=row[12] if len(row) > 12 else None,
-            acknowledged_by=row[13] if len(row) > 13 else None,
-            acknowledged_at=acknowledged_at,
-            reason_code=row[15] if len(row) > 15 else None,
-            expires_at_epoch=row[16] if len(row) > 16 else None,
-        )
-
     # Persistencia y configuración -------------------------------------------------
     def _load_state(self) -> None:
         """Recupera el estado de bloqueos desde disco."""
@@ -230,17 +98,7 @@ class BlockManager:
         now = datetime.now(timezone.utc)
         stale_entries: List[BlockEntry] = []
         seen_active_ips: set[str] = set()
-        with self._connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT id, ip, reason, source, created_at, expires_at, active, synced_at, removed_at, sync_with_firewall,
-                       trigger_offense_id, rule_id, firewall_id, acknowledged_by, acknowledged_at, reason_code, expires_at_epoch
-                FROM blocks
-                ORDER BY created_at DESC;
-                """
-            ).fetchall()
-        for row in rows:
-            entry = self._deserialize_row(row)
+        for entry in self._repository.load_all():
             is_expired = bool(entry.active and entry.expires_at and entry.expires_at <= now)
             is_duplicate_active = bool(entry.active and entry.ip in seen_active_ips)
             if is_expired or is_duplicate_active:
@@ -262,16 +120,7 @@ class BlockManager:
                 for entry in stale_entries
             ]
             try:
-                with self._connection() as conn:
-                    conn.executemany(
-                        """
-                        UPDATE blocks
-                        SET active = 0,
-                            removed_at = COALESCE(removed_at, ?)
-                        WHERE id = ?;
-                        """,
-                        updates,
-                    )
+                self._repository.deactivate_entries(updates)
             except DatabaseError as exc:
                 # El estado en memoria ya es correcto; sin esta limpieza la app
                 # sigue defendiendo, así que no se aborta el arranque.
@@ -283,12 +132,7 @@ class BlockManager:
                 )
 
     def _load_settings(self) -> None:
-        with self._connection() as conn:
-            rows = conn.execute(
-                "SELECT key, value FROM settings WHERE key LIKE ? OR key = 'ip_forget_days';",
-                ("block_%",),
-            ).fetchall()
-        settings = {row[0]: row[1] for row in rows}
+        settings = self._repository.load_settings()
         if "block_default_minutes" in settings:
             self.default_duration_minutes = int(settings["block_default_minutes"])
         if "block_sync_interval_seconds" in settings:
@@ -300,28 +144,11 @@ class BlockManager:
             self._persist_settings()
 
     def _persist_settings(self) -> None:
-        with self._connection() as conn:
-            conn.execute(
-                """
-                INSERT INTO settings(key, value) VALUES('block_default_minutes', ?)
-                ON CONFLICT(key) DO UPDATE SET value=excluded.value;
-                """,
-                (str(self.default_duration_minutes),),
-            )
-            conn.execute(
-                """
-                INSERT INTO settings(key, value) VALUES('block_sync_interval_seconds', ?)
-                ON CONFLICT(key) DO UPDATE SET value=excluded.value;
-                """,
-                (str(self.sync_interval_seconds),),
-            )
-            conn.execute(
-                """
-                INSERT INTO settings(key, value) VALUES('ip_forget_days', ?)
-                ON CONFLICT(key) DO UPDATE SET value=excluded.value;
-                """,
-                (str(self.ip_forget_days),),
-            )
+        self._repository.save_settings(
+            default_duration_minutes=self.default_duration_minutes,
+            sync_interval_seconds=self.sync_interval_seconds,
+            ip_forget_days=self.ip_forget_days,
+        )
 
     # Operaciones principales ------------------------------------------------------
     def add(
@@ -351,41 +178,19 @@ class BlockManager:
         expires_at = (now + timedelta(minutes=duration)) if duration and duration > 0 else None
         expires_at_epoch = int(expires_at.timestamp()) if expires_at else None
 
-        with self._connection() as conn:
-            self._touch_ip_profile(conn, ip, seen_at=now)
-            conn.execute(
-                """
-                UPDATE blocks
-                SET active = 0,
-                    removed_at = COALESCE(removed_at, ?)
-                WHERE ip = ? AND active = 1;
-                """,
-                (now.isoformat(), ip),
-            )
-            entry_id = insert_returning_id(
-                conn,
-                """
-                INSERT INTO blocks (
-                    ip, reason, source, created_at, expires_at, active, sync_with_firewall,
-                    trigger_offense_id, rule_id, firewall_id, reason_code, expires_at_epoch
-                )
-                VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?);
-                """,
-                (
-                    ip,
-                    reason,
-                    source,
-                    now.isoformat(),
-                    expires_at.isoformat() if expires_at else None,
-                    int(sync_with_firewall),
-                    trigger_offense_id,
-                    rule_id,
-                    firewall_id,
-                    reason_code,
-                    expires_at_epoch,
-                ),
-                self._db.backend,
-            )
+        entry_id = self._repository.insert_block(
+            ip=ip,
+            reason=reason,
+            source=source,
+            created_at=now,
+            expires_at=expires_at,
+            sync_with_firewall=sync_with_firewall,
+            trigger_offense_id=trigger_offense_id,
+            rule_id=rule_id,
+            firewall_id=firewall_id,
+            reason_code=reason_code,
+            expires_at_epoch=expires_at_epoch,
+        )
 
         entry = BlockEntry(
             id=entry_id,
@@ -418,11 +223,7 @@ class BlockManager:
         """Marca un bloqueo como inactivo y lo elimina de la caché."""
 
         now = datetime.now(timezone.utc)
-        with self._connection() as conn:
-            conn.execute(
-                "UPDATE blocks SET active = 0, removed_at = ? WHERE ip = ?;",
-                (now.isoformat(), ip),
-            )
+        self._repository.mark_removed(ip, removed_at=now)
 
         with self._lock:
             removed = self._blocks.pop(ip, None)
@@ -484,19 +285,7 @@ class BlockManager:
     def latest(self) -> Optional[BlockEntry]:
         """Devuelve el último bloqueo registrado."""
 
-        with self._connection() as conn:
-            row = conn.execute(
-                """
-                SELECT id, ip, reason, source, created_at, expires_at, active, synced_at, removed_at, sync_with_firewall,
-                       trigger_offense_id, rule_id, firewall_id, acknowledged_by, acknowledged_at, reason_code, expires_at_epoch
-                FROM blocks
-                ORDER BY id DESC
-                LIMIT 1;
-                """
-            ).fetchone()
-        if not row:
-            return None
-        return self._deserialize_row(row)
+        return self._repository.latest()
 
     def history_for_ip(self, ip: str) -> List[BlockEntry]:
         with self._lock:
@@ -517,11 +306,7 @@ class BlockManager:
 
     def reset_monthly_blocks(self, ip: str) -> None:
         """Pone a cero el contador mensual de bloqueos para una IP (usado al desbloquear manualmente)."""
-        with self._connection() as conn:
-            conn.execute(
-                "UPDATE ip_profiles SET blocks_count_month = 0 WHERE ip = ?;",
-                (ip,),
-            )
+        self._repository.reset_monthly_blocks(ip)
 
     def forget_inactive_ips(self, inactive_days: int) -> List[str]:
         """Elimina completamente las IPs que no han ofendido en `inactive_days` días.
@@ -531,21 +316,8 @@ class BlockManager:
         """
         if inactive_days <= 0:
             return []
-        cutoff = (datetime.now(timezone.utc) - timedelta(days=inactive_days)).isoformat()
-        with self._connection() as conn:
-            rows = conn.execute(
-                """
-                SELECT ip FROM ip_profiles
-                WHERE last_offense_at IS NULL OR last_offense_at < ?
-                """,
-                (cutoff,),
-            ).fetchall()
-            ips = [row[0] for row in rows if row[0]]
-            if ips:
-                placeholders = ",".join("?" * len(ips))
-                conn.execute(f"DELETE FROM blocks WHERE ip IN ({placeholders});", ips)
-                conn.execute(f"DELETE FROM offenses WHERE source_ip IN ({placeholders});", ips)
-                conn.execute(f"DELETE FROM ip_profiles WHERE ip IN ({placeholders});", ips)
+        cutoff = datetime.now(timezone.utc) - timedelta(days=inactive_days)
+        ips = self._repository.forget_inactive_ips(cutoff)
 
         if ips:
             with self._lock:
@@ -566,12 +338,7 @@ class BlockManager:
 
         if last_id <= 0:
             return self.count_all()
-        with self._connection() as conn:
-            row = conn.execute(
-                "SELECT COUNT(*) FROM blocks WHERE id > ?;",
-                (last_id,),
-            ).fetchone()
-        return int(row[0]) if row else 0
+        return self._repository.count_since_id(last_id)
 
     def count_since(self, since: datetime) -> int:
         """Cuenta bloqueos creados a partir de un instante dado."""
@@ -590,22 +357,10 @@ class BlockManager:
         since: Optional[datetime] = None,
         active_only: bool = False,
     ) -> Dict[str, int]:
-        query = "SELECT ip, COUNT(*) FROM blocks"
-        params: List[object] = []
-        filters: List[str] = []
-        if active_only:
-            filters.append("active = 1")
-            filters.append("(expires_at IS NULL OR expires_at > ?)")
-            params.append(datetime.now(timezone.utc).isoformat())
-        if since is not None:
-            filters.append("created_at >= ?")
-            params.append(_normalize_datetime(since).isoformat())
-        if filters:
-            query += " WHERE " + " AND ".join(filters)
-        query += " GROUP BY ip;"
-        with self._connection() as conn:
-            rows = conn.execute(query, params).fetchall()
-        return {row[0]: int(row[1]) for row in rows if row and row[0]}
+        return self._repository.counts_by_ip(
+            since=_normalize_datetime(since) if since is not None else None,
+            active_only=active_only,
+        )
 
     def recent_activity(self, limit: int = 20) -> List[Dict[str, object]]:
         """Historial combinado de altas y bajas de bloqueos."""
@@ -672,10 +427,9 @@ class BlockManager:
         """Elimina todos los bloqueos persistidos y reinicia la caché."""
 
         try:
-            with self._connection() as conn:
-                conn.execute("DELETE FROM blocks;")
+            self._repository.delete_all()
         except DatabaseError as exc:
-            if self._db.backend == "sqlite" and _should_rebuild_sqlite(exc):
+            if self._repository.backend == "sqlite" and _should_rebuild_sqlite(exc):
                 Path(self.db_path).unlink(missing_ok=True)
                 ensure_database(self.db_path)
                 self._last_sync = None
