@@ -11,6 +11,7 @@ import os
 import re
 import secrets
 import threading
+import time
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -21,6 +22,7 @@ from fastapi import FastAPI, Form, HTTPException, Request, Response, WebSocket, 
 import httpx
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from prometheus_client import CONTENT_TYPE_LATEST, CollectorRegistry, generate_latest
 from pydantic import BaseModel, Field
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.middleware.sessions import SessionMiddleware
@@ -75,6 +77,7 @@ from mimosa.web.config import (
     check_firewall_status,
 )
 from mimosa.web.auth import UserStore
+from mimosa.web.metrics import MimosaCollector
 
 
 def _load_app_version() -> str:
@@ -517,6 +520,7 @@ def create_app(
             or path.startswith("/api/auth")
             or path == "/api/plugins/mimosanpm/ingest"
             or path == "/healthz"
+            or path == "/metrics"
         )
 
     def _is_homeassistant_api(path: str) -> bool:
@@ -664,10 +668,19 @@ def create_app(
         if not gateway:
             return
 
+        # Estado para /metrics: resultado del último sync y, cuando el sync
+        # toca de verdad el firewall (no se salta por intervalo), su duración.
+        sync_before = block_manager.last_sync_at
+        started = time.monotonic()
         try:
             block_manager.sync_with_firewall(gateway)
         except httpx.HTTPError as exc:
+            app.state.firewall_sync_last_status = "error"
             logger.warning("No se pudo sincronizar bloques con el firewall: %s", exc)
+        else:
+            app.state.firewall_sync_last_status = "ok"
+            if block_manager.last_sync_at != sync_before:
+                app.state.firewall_sync_last_latency_seconds = time.monotonic() - started
 
     def _maintenance_interval_seconds() -> int:
         interval_raw = os.getenv("MIMOSA_BLOCK_MAINTENANCE_INTERVAL_SECONDS", "60")
@@ -2231,6 +2244,29 @@ def create_app(
                     "plugins": plugins,
                 },
             },
+        )
+
+    metrics_registry = CollectorRegistry()
+    metrics_registry.register(
+        MimosaCollector(
+            offense_store=offense_store,
+            block_manager=block_manager,
+            app=app,
+        )
+    )
+
+    @app.get("/metrics")
+    def metrics() -> Response:
+        """Métricas Prometheus para scrapers externos, sin autenticación.
+
+        Como /healthz: solo agregados calculados al vuelo desde los stores y
+        el estado del gestor de bloqueos; nunca IPs, nombres ni configuración
+        (ver mimosa/web/metrics.py).
+        """
+
+        return Response(
+            content=generate_latest(metrics_registry),
+            media_type=CONTENT_TYPE_LATEST,
         )
 
     @app.get("/api/dashboard/health")

@@ -611,6 +611,56 @@ class OffenseStore:
             ).fetchone()
         return int(row[0]) if row else 0
 
+    def counts_by_plugin_since_id(self, last_id: int = 0) -> tuple[Dict[str, int], int]:
+        """Cuenta ofensas por plugin con id mayor al dado.
+
+        Devuelve ``(recuentos, id máximo visto)``. Pensado para mantener un
+        acumulado incremental (p. ej. /metrics) sin recorrer la tabla entera
+        en cada llamada: la primera pasada agrega con el índice y las
+        siguientes leen solo las filas nuevas por clave primaria y agregan
+        aquí (con ``WHERE id > ? GROUP BY plugin`` SQLite elige el índice de
+        plugin y recorre la tabla entera igualmente). Las filas sin plugin
+        cuentan como ``unknown``.
+        """
+
+        counts: Dict[str, int] = {}
+        max_id = last_id
+        with self._connection() as conn:
+            if last_id <= 0:
+                rows = conn.execute(
+                    """
+                    SELECT plugin, COUNT(*), MAX(id)
+                    FROM offenses
+                    GROUP BY plugin;
+                    """
+                ).fetchall()
+                for plugin, count, group_max_id in rows:
+                    label = plugin or "unknown"
+                    counts[label] = counts.get(label, 0) + int(count)
+                    if group_max_id is not None and int(group_max_id) > max_id:
+                        max_id = int(group_max_id)
+            else:
+                rows = conn.execute(
+                    "SELECT id, plugin FROM offenses WHERE id > ?;",
+                    (last_id,),
+                ).fetchall()
+                for row_id, plugin in rows:
+                    label = plugin or "unknown"
+                    counts[label] = counts.get(label, 0) + 1
+                    if int(row_id) > max_id:
+                        max_id = int(row_id)
+        return counts, max_id
+
+    def database_size_bytes(self) -> Optional[int]:
+        """Tamaño del fichero SQLite en bytes; None con otros backends."""
+
+        if getattr(self._db, "backend", "sqlite") != "sqlite":
+            return None
+        try:
+            return os.stat(self.db_path).st_size
+        except OSError:
+            return None
+
     def count_by_ip(self, ip: str) -> int:
         """Cuenta ofensas totales asociadas a una IP."""
 
