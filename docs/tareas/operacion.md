@@ -4,7 +4,7 @@ objetivo: Que el servicio real siga sano: base de datos contenida y bloqueos coh
 prioridad: P0
 estado: activa
 creada: 2026-12-23
-siguiente: 10
+siguiente: 11
 ---
 
 - [x] #1 Dejar de resucitar bloqueos caducados o duplicados al reiniciar
@@ -75,4 +75,12 @@ siguiente: 10
   - porque: Tras la purga manual quedan 9,29 M de ofensas y solo 258 k tenían más de 90 días: el 97 % de los 14 GB son datos recientes, así que la retención de 90 días (operacion#3) no contendrá el tamaño. Hay que saber qué plugin/IPs producen ese volumen y si procede agregar o filtrar en origen.
   - comprobar: Informe con el reparto de ofensas por plugin y por IP de los últimos 30 días, y una decisión del usuario sobre si se recorta (agregación, muestreo o filtro) o se asume el tamaño.
   - zona: data/mimosa.db (solo lectura), mimosa/core/offenses.py
+  - actualizada: 2026-12-24
+- [ ] #10 Que un bloqueo manual sin ofensas no desaparezca en el mantenimiento
+  - estado: borrador
+  - complejidad: baja
+  - porque: El pase de mantenimiento (forget_inactive_ips, ip_forget_days=180) borra los bloqueos de IPs cuyo perfil no tiene last_offense_at: un bloqueo manual sin ofensa registrada no sobrevive al siguiente pase
+  - zona: mimosa/core/blocking.py, mimosa/web/app.py, tests
+  - nota: Hallazgo del coder de observabilidad#2 (24-12-2026), apuntado en knowledge operacion#4: en tests era una carrera con el mantenimiento del arranque; en producción implica que bloquear a mano una IP que nunca generó ofensas puede deshacerse solo. Aprobar esto implica decidir el criterio: tratar NULL como «ahora» (conservador) o excluir del olvido las IPs con bloqueo activo.
+  - ref: docs/knowledge/operacion.md
   - actualizada: 2026-12-24

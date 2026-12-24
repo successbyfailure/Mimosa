@@ -7,13 +7,15 @@ creada: 2026-12-23
 siguiente: 9
 ---
 
-- [ ] #1 Limitar la frecuencia de peticiones para frenar la fuerza bruta
-  - estado: lista
+- [x] #1 Limitar la frecuencia de peticiones para frenar la fuerza bruta
   - complejidad: media
   - porque: El login y la API aceptan intentos ilimitados; era lo que quedaba vivo de la fase 1 del roadmap junto al HTTPS
   - comprobar: Test: tras 5 intentos fallidos de login desde la misma IP responde 429 y, pasada la ventana, vuelve a aceptar; un login correcto no se ve afectado; suite entera en verde
   - zona: mimosa/web/app.py, mimosa/web/auth.py, tests
+  - nota: Integrada en main como 1e8bdaa (cherry-pick de 47935d1). Verificado por el agente del proyecto: tests/test_rate_limit.py 8 passed ejecutados de primera mano en el worktree; el coder demostró fail-before (el test del 429 no pasa con el app.py de main) y suite entera 78 passed, 3 skipped. Limitador en memoria por IP: 5 fallos/60 s → 429 con Retry-After, castigo 300 s, configurable (MIMOSA_RATE_LIMIT_*), login y endpoints por token. Se despliega con la 1.15.0 en esta ronda.
   - ref: PROXIMOS_PASOS.md
+  - por: fulcrum:71d9a6d1-eded-4ad1-a694-5e007b3075a5
+  - hecho: 2026-12-24 · 1e8bdaa
   - actualizada: 2026-12-24
 - [x] #2 Forzar HTTPS y cabeceras de seguridad desde la propia aplicación
   - estado: descartada
@@ -22,13 +24,14 @@ siguiente: 9
   - nota: Descartada por el usuario el 24-12-2026: la UI pública ya va por HTTPS detrás del proxy y no se prevé exponerla sin él.
   - ref: PROXIMOS_PASOS.md
   - actualizada: 2026-12-24
-- [ ] #3 Reponer o retirar la auditoría de seguridad que la documentación promete
-  - estado: lista
+- [x] #3 Reponer o retirar la auditoría de seguridad que la documentación promete
   - complejidad: baja
   - porque: La guía de contribución y el índice de documentación enlazan una auditoría que ya no está en el repo
   - comprobar: grep de SECURITY_REVIEW en el repo no devuelve referencias rotas; AGENTS.md y DOCUMENTATION.md quedan coherentes y sus enlaces resuelven
   - zona: AGENTS.md, DOCUMENTATION.md
-  - nota: Verificado el 24-12-2026: SECURITY_REVIEW.md no existe; lo citan AGENTS.md:61 y DOCUMENTATION.md (6 referencias). Decidido al preparar la ficha: retirar las referencias; el estado real de seguridad vive en docs/knowledge/seguridad.md y la línea de tareas de seguridad. Si se quiere una auditoría nueva, es otra tarea.
+  - nota: Integrada en main como 58cbc88. Verificado de primera mano: grep -rn SECURITY_REVIEW fuera de .git/.worktrees/docs/tareas devuelve vacío. Eran 9 referencias (AGENTS.md, README.md ×2, DOCUMENTATION.md ×5, scripts/README.md); ahora remiten a docs/knowledge/seguridad.md. Solo cambia .md, sin suite.
+  - por: fulcrum:53cb0578-d38f-4380-9b79-9ffaa1abd8c7
+  - hecho: 2026-12-24 · 58cbc88
   - actualizada: 2026-12-24
 
 ## #4 Arreglos graves de la revisión Fable (dic-2026)
